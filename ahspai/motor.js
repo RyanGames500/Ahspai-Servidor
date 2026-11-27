@@ -87,9 +87,10 @@ function bonos(g, inst) {
       }
     }
   }
-  // Unidades acuarteladas: +1 ATK o +1 DEF cada una
+  // Unidades acuarteladas: +1 cada una al valor de la posición de la estructura
+  // (en defensa sube la defensa, en ataque sube el ataque; si la estructura cambia de posición, el bono la sigue)
   for (const u of inst.acuartelados || []) {
-    lista.push(u.bonoCuartel === "atk" ? { ataque: 1, defensa: 0, texto: "Acuartelada", dura: "aura" } : { ataque: 0, defensa: 1, texto: "Acuartelada", dura: "aura" });
+    lista.push(inst.pos === "atk" ? { ataque: 1, defensa: 0, texto: "Acuartelada", dura: "aura" } : { ataque: 0, defensa: 1, texto: "Acuartelada", dura: "aura" });
   }
   return lista;
 }
@@ -957,8 +958,8 @@ function jugarInterno(g, asiento, accion) {
         inst.pos = accion.pos === "def" ? "def" : "atk";
         g.cont.bajadas++;
       }
-      // La estructura gana +1 ATK o +1 DEF por esta unidad (lo eliges tú; si no, DEF)
-      inst.bonoCuartel = accion.bono === "atk" ? "atk" : "def";
+      // La estructura gana +1 según su posición: en defensa +1 DEF, en ataque +1 ATK
+      inst.bonoCuartel = est.pos === "atk" ? "atk" : "def";
       inst.acuarteloTurno = g.turno;
       est.acuartelados.push(inst);
       ev.push({ tipo: "acuartelada", jugador: j.asiento, uid: inst.uid, carta: inst.carta, estructura: est.uid, desde, bono: inst.bonoCuartel });
@@ -1152,7 +1153,8 @@ function jugarInterno(g, asiento, accion) {
       sacarDe(j.mano, inst.uid);
       j[mazoDeVuelta].push(inst);
       g.cont.mulligans++;
-      ev.push({ tipo: "mulligan", jugador: j.asiento });
+      // uid y a qué mazo vuelve (para la animación); la carta solo la ve su dueño
+      ev.push({ tipo: "mulligan", jugador: j.asiento, uid: inst.uid, a: mazoDeVuelta, robar_de: de, privado: { carta: inst.carta } });
       robar(g, j, de, ev);
       for (const eq of new Set(rivales(g, j).map((o) => o.equipo))) darPuntos(g, eq, 1, ev, "mulligan_rival");
       return { ok: true, eventos: ev };
@@ -1299,7 +1301,7 @@ function jugarInterno(g, asiento, accion) {
 function vistaCarta(g, inst) {
   if (!inst) return null;
   const regla = reglaCuartel(carta(g, inst));
-  const cuartel = regla ? { max: regla.max, especies: regla.especies, comun: regla.comun, espiritista: regla.espiritista, unidades: (inst.acuartelados || []).map((u) => ({ uid: u.uid, carta: u.carta, pos: u.pos, bono: u.bonoCuartel || "def", herida: u.herida || 0, contusion: u.contusion || 0 })) } : undefined;
+  const cuartel = regla ? { max: regla.max, especies: regla.especies, comun: regla.comun, espiritista: regla.espiritista, unidades: (inst.acuartelados || []).map((u) => ({ uid: u.uid, carta: u.carta, pos: u.pos, bono: inst.pos === "atk" ? "atk" : "def", herida: u.herida || 0, contusion: u.contusion || 0 })) } : undefined;
   return {
     cuartel,
     uid: inst.uid, carta: inst.carta, pos: inst.pos,

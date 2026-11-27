@@ -582,15 +582,18 @@ prueba("Honor (Hampatu) +1 con cartas reales", () => {
   const rival = pone(1, "AHA-28", "batalla", 1);
   igual(H.ataqueDe(g, rival), base + 1, "el rival tiene su propio honor, no suma el mío");
 });
-prueba("acuartelar: +1 DEF o ATK a la estructura y una vez por turno", () => {
+prueba("acuartelar: sube el valor según la posición de la estructura, y una vez por turno", () => {
   const g = nueva("1v1", 2); enNucleo(g);
-  const est = poner(g, 0, "E05", "defensa", 1, "def"); // def 4
+  const est = poner(g, 0, "E05", "defensa", 1, "def"); // def 4, atk 0
   const a = poner(g, 0, "P01", "batalla", 0, "atk"), b = poner(g, 0, "P09", "batalla", 1, "atk");
-  ok(M.jugar(g, 0, { tipo: "acuartelar", uid: a.uid, estructura: est.uid, bono: "def" }), "a");
-  ok(M.jugar(g, 0, { tipo: "acuartelar", uid: b.uid, estructura: est.uid, bono: "atk" }), "b");
-  igual(H.defensaDe(g, est), 5, "+1 def"); igual(H.ataqueDe(g, est), 1, "+1 atk");
+  ok(M.jugar(g, 0, { tipo: "acuartelar", uid: a.uid, estructura: est.uid, bono: "atk" }), "a (pide atk pero está en defensa)");
+  ok(M.jugar(g, 0, { tipo: "acuartelar", uid: b.uid, estructura: est.uid }), "b");
+  igual(H.defensaDe(g, est), 6, "en defensa: +2 DEF"); igual(H.ataqueDe(g, est), 0, "sin ATK");
+  est.pos = "atk";
+  igual(H.ataqueDe(g, est), 2, "si pasa a ataque: +2 ATK"); igual(H.defensaDe(g, est), 4, "y la DEF vuelve a la base");
+  est.pos = "def";
   ok(M.jugar(g, 0, { tipo: "desacuartelar", uid: a.uid, zona: "batalla", casilla: 0 }), "saca a");
-  igual(H.defensaDe(g, est), 4, "pierde el bono al salir");
+  igual(H.defensaDe(g, est), 5, "pierde el bono al salir");
   igual(M.jugar(g, 0, { tipo: "acuartelar", uid: a.uid, estructura: est.uid }).error, "ya_se_acuartelo_este_turno", "1 vez por turno");
 });
 
