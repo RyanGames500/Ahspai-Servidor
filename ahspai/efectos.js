@@ -43,6 +43,10 @@ module.exports = function (M) {
     if (!c || !sirve(c) || (c.acciones || []).includes("imparable")) { ev.push({ tipo: "efecto_no_cumple", carta: ctx.carta }); return; }
     M.anular(g, r.uid, ev);
   });
+  const eligeBono = (inst) => [
+    fn((g, ctx) => { if (!sel(ctx).length) ctx.pasos.length = 0; }),
+    opcion("¿Qué gana la estructura por cada unidad acuartelada?", [["+1 de defensa", [fn(() => { inst.bonoNuevo = "def"; })]], ["+1 de ataque", [fn(() => { inst.bonoNuevo = "atk"; })]]]),
+  ];
   const tomarTope = (mazo, n) => fn((g, ctx, ev, yo) => { for (let i = 0; i < n; i++) M.robar(g, yo, mazo, ev); });
   const mismoTablero = (g, a, b) => M.cartasEnTablero(a).includes(b);
   const enZona = (j, inst, zona) => j[zona].includes(inst);
@@ -146,7 +150,8 @@ module.exports = function (M) {
     },
     "AHA-18": { // Pirca
       alBajar: (g, ctx, inst) => [elegir(Y("campo"), { tipo: "unidad", si: (gg, u) => u !== inst }, { max: 3, titulo: "Puedes acuartelar hasta 3 unidades en Pirca" }),
-        cadaSel((gg, u, ev, yo) => { const l = M.ubicar(gg, u.uid); if (!l || (inst.acuartelados || []).length >= 3) return; l.quitar(); u.bonoCuartel = "def"; u.acuarteloTurno = gg.turno; if (!inst.acuartelados) inst.acuartelados = []; inst.acuartelados.push(u); ev.push({ tipo: "acuartelada", jugador: yo.asiento, uid: u.uid, carta: u.carta, estructura: inst.uid, desde: "campo", bono: "def" }); })],
+        ...eligeBono(inst),
+        cadaSel((gg, u, ev, yo) => { const l = M.ubicar(gg, u.uid); if (!l || (inst.acuartelados || []).length >= 3) return; l.quitar(); u.bonoCuartel = inst.bonoNuevo; u.acuarteloTurno = gg.turno; if (!inst.acuartelados) inst.acuartelados = []; inst.acuartelados.push(u); ev.push({ tipo: "acuartelada", jugador: yo.asiento, uid: u.uid, carta: u.carta, estructura: inst.uid, desde: "campo", bono: inst.bonoNuevo }); })],
       alDesacuartelar: (g, u) => { if (!u.bonoPirca) { u.bonoPirca = true; M.modificar(u, 1, 1, "siempre", "Pirca"); } },
     },
     "AHA-33": { alActivar: [ganar({ alimento: 3, capital: 3 }), elegir(Y("principal"), { tipo: "suceso", elemento: "luz" }, { min: 1, titulo: "Busca un Suceso de LUZ" }), mover("mano")] }, // Primera Estrella
@@ -206,12 +211,14 @@ module.exports = function (M) {
     },
     "ENC-34": { alBajar: [elegir(Y("principal"), { tipo: "unidad", elemento: "luz", maxAtaque: 3 }, { max: 2, titulo: "Hasta 2 Unidades de LUZ (ATK 3 o menos): bájalas gratis" }), bajarGratis()] }, // León de San Marcos
     "ENC-032": { // Monumento a los Caídos
+      transforma: (c, jf, jo) => (jf === jo && c.especie === "humano" && c.alineamiento === "peon" ? { alineamiento: "belico" } : null),
       aura: (g, f, jf, o, jo) => (jf === jo && es(g, o, { ...HUM, alineamiento: ["belico", "peon"] }) ? { ataque: 1, defensa: 1 } : null),
     },
     "ENC-019": { // Refuerzo
-      alActivar: [fn((g, ctx, ev, yo) => { for (const c of [...yo.batalla, ...yo.defensa]) if (c && c.ataco && M.ataqueDe(g, c) <= 5) { c.ataco = false; M.modificar(c, 1, 0, "hasta_atacar", "Refuerzo"); ev.push({ tipo: "puede_atacar_otra_vez", uid: c.uid }); } })],
+      alActivar: [fn((g, ctx, ev, yo) => { for (const c of [...yo.batalla, ...yo.defensa]) if (c && c.ataco && M.ataqueDe(g, c) <= 5) { c.ataco = false; c.sinAgrupar = g.turno; M.modificar(c, 1, 0, "hasta_atacar", "Refuerzo"); ev.push({ tipo: "puede_atacar_otra_vez", uid: c.uid }); } })],
     },
     "ENC-33": { // San Jorge: +1 DEF a humanas de LUZ (todas las humanas que no sean OSCURIDAD cuentan como LUZ)
+      transforma: (c) => (c.especie === "humano" && !(c.elemento || []).includes("oscuridad") && !(c.elemento || []).includes("luz") ? { elemento: [...(c.elemento || []), "luz"] } : null),
       aura: (g, f, jf, o) => (es(g, o, { ...HUM, noElemento: "oscuridad" }) ? { defensa: 1 } : null),
     },
     "ENC-040": { // Santa Cruz Divina
@@ -283,6 +290,9 @@ module.exports = function (M) {
     },
     "GL-16": { // Pombero
       alBajar: [elegir(T("tablero"), { tipo: "unidad", maxAtkODef: 3, si: (g, i) => { const l = M.ubicar(g, i.uid); return l && l.zona === "cuartel"; } }, { max: 2, titulo: "Hasta 2 acuarteladas (ATK o DEF 3 o menos) al Mausoleo" }), enviarSel("mausoleo")],
+      alAtacarDirecto: (g, ctx, inst, extra) => (inst.usoDirecto ? [] : [
+        elegir(R("campo"), { ...HUM, clase: COM_ESP, maxAtaque: 4, si: (gg, x) => { const l = M.ubicar(gg, x.uid); return !!l && l.jug.asiento === extra.rival; } }, { max: 1, titulo: "Pombero: puedes mandar una Humana Común/Especial (ATK 4 o menos) a su mazo, una sola vez" }),
+        fn((gg, c) => { if (sel(c).length) inst.usoDirecto = true; }), enviarSel("mazo")]),
     },
     "GL-04": { // Okañyva
       alBajar: [opcion("Okañyva: elige un efecto", [
@@ -291,16 +301,29 @@ module.exports = function (M) {
       ])],
     },
     "GL-06": { // Gran Rococó
+      agruparCon: { tipo: "unidad", especie: "animal", clase: "comun" },
       alBajar: [elegir(Y("principal"), { tipo: "unidad", nombre: "Hampatu" }, { max: 3, titulo: "Coloca hasta 3 cartas Hampatu" }), mover("colocar")],
       alDerrotar: [opcion("Gran Rococó: toma una carta del tope", [["Principal", [tomarTope("principal", 1)]], ["Recursos", [tomarTope("recursos", 1)]]])],
     },
-    "GL-08": { alBajar: [elegir(T("campo"), HUM_ANI, { min: 1, titulo: "Inflige 2 de Herida" }), herirSel(2)] }, // Yaguareté
+    "GL-08": {
+      alBajar: [elegir(T("campo"), HUM_ANI, { min: 1, titulo: "Inflige 2 de Herida" }), herirSel(2)],
+      alDerrotarOtra: (g, ctx, inst, extra) => {
+        if (!extra || !extra.victima || !es(g, extra.victima, HUM_ANI)) return [];
+        const h = inst.herida || 0, c = inst.contusion || 0, ops = [];
+        const quitar = (a, b) => [fn((gg, x, ev) => { inst.herida = Math.max(0, (inst.herida || 0) - a); inst.contusion = Math.max(0, (inst.contusion || 0) - b); ev.push({ tipo: "curada", uid: inst.uid }); })];
+        if (h) ops.push([`Quitar ${Math.min(2, h)} de Herida`, quitar(2, 0)]);
+        if (c) ops.push([`Quitar ${Math.min(2, c)} de Contusión`, quitar(0, 2)]);
+        if (h && c) ops.push(["Quitar 1 de cada una", quitar(1, 1)]);
+        return ops.length ? [opcion("Yaguareté derrotó a su presa: ¿se cura?", [...ops, ["No curarse", []]])] : [];
+      },
+    }, // Yaguareté
     "GL-14": { alBajar: [elegir(R("reserva"), { ...HUM, maxAtaque: 4 }, { max: 2, titulo: "Hasta 2 humanas de la reserva rival al Abismo" }), enviarSel("abismo")] }, // Yasy Yateré
 
     // ================= VALLE PATAGÓNICO =================
     "VP-16": { // Círculo del Hain
       alBajar: (g, ctx, inst) => [elegir(Y("sobrenatural"), { tipo: "unidad", sobrenatural: true, clase: "comun" }, { min: 1, titulo: "Coloca una Sobrenatural Común y acuartélala aquí" }),
-        cadaSel((gg, u, ev, yo) => { const l = M.ubicar(gg, u.uid), e = M.ubicar(gg, inst.uid); if (!l || !e || !["batalla", "defensa"].includes(e.zona)) return; l.quitar(); u.pos = "atk"; u.bonoCuartel = "def"; u.acuarteloTurno = gg.turno; if (!inst.acuartelados) inst.acuartelados = []; inst.acuartelados.push(u); ev.push({ tipo: "acuartelada", jugador: yo.asiento, uid: u.uid, carta: u.carta, estructura: inst.uid, desde: "sobrenatural", bono: "def" }); })],
+        ...eligeBono(inst),
+        cadaSel((gg, u, ev, yo) => { const l = M.ubicar(gg, u.uid), e = M.ubicar(gg, inst.uid); if (!l || !e || !["batalla", "defensa"].includes(e.zona)) return; l.quitar(); u.pos = "atk"; u.bonoCuartel = inst.bonoNuevo; u.acuarteloTurno = gg.turno; if (!inst.acuartelados) inst.acuartelados = []; inst.acuartelados.push(u); ev.push({ tipo: "acuartelada", jugador: yo.asiento, uid: u.uid, carta: u.carta, estructura: inst.uid, desde: "sobrenatural", bono: inst.bonoNuevo }); })],
       alDerrotar: (g, ctx) => {
         const yo = g.jugadores[ctx.jugador]; const rec = g.equipos[yo.equipo].recursos;
         const pagable = (gg, i) => { const c = carta(gg, i).costo || {}; return M.RECURSOS.every((x) => rec[x] >= Math.max(0, (c[x] || 0) - 2)); };
@@ -308,7 +331,9 @@ module.exports = function (M) {
           cadaSel((gg, i, ev, y) => { const c = carta(gg, i).costo || {}; const r = gg.equipos[y.equipo].recursos; for (const x of M.RECURSOS) r[x] -= Math.max(0, (c[x] || 0) - 2); }), bajarGratis()];
       },
     },
-    "VP-18": { alBajar: [elegir(Y("principal"), { elemento: "viento" }, { min: 1, titulo: "Una carta de VIENTO: bájala o actívala gratis" }), bajarGratis()] }, // Cueva de las Manos
+    "VP-18": { alBajar: [elegir(Y("principal"), { elemento: "viento" }, { min: 1, titulo: "Una carta de VIENTO: bájala o actívala gratis" }), bajarGratis()],
+      enMausoleo: { puede: (g, j) => ![...j.mano, ...M.cartasEnTablero(j)].some((c) => (carta(g, c).elemento || []).includes("viento")) },
+    }, // Cueva de las Manos
     "VP-05": { // Gaucho Errante
       alBajar: [elegir(T("campo"), HUM, { min: 1, titulo: "Inflige 2 de Herida a una Humana" }), herirSel(2)],
       usar: { etapas: ["batalla"], pasos: () => [elegir(T("campo"), { ...HUM_ANI, maxAtkODef: 4 }, { min: 1, titulo: "Esa carta no podrá atacar el siguiente turno" }), cadaSel((g, i, ev) => { i.noAtacaHasta = g.turno + g.jugadores.length; ev.push({ tipo: "no_ataca", uid: i.uid }); })] },
@@ -319,6 +344,7 @@ module.exports = function (M) {
         let n = 0; for (const j of g.jugadores) for (const c of M.cartasEnTablero(j)) if (c !== f && (carta(g, c).elemento || []).includes("fuego")) n++;
         return { ataque: n };
       },
+      combate: (g, yo, otro, rol) => (rol === "ataca" && g.jugadores[g.actual] === M.ubicar(g, yo.uid).jug && (carta(g, otro).elemento || []).includes("viento") ? { ataque: 1 } : null),
     },
     "VP-14": { // Walichu
       anulaAgrupar: true,
@@ -399,7 +425,7 @@ module.exports = function (M) {
     "AHA-07": { alBajar: [elegir(T("campo"), { tipo: "unidad", clase: COM_ESP, maxAtaque: 3 }, { min: 1, titulo: "Lariku: envía al Mausoleo una Unidad Común/Especial (ATK 3 o menos)" }), enviarSel("mausoleo")] },
     "AHA-08": { aura: (g, f, jf, o, jo) => (jf === jo && es(g, o, { elemento: "agua" }) ? { defensa: 1 } : null) }, // Aclla de Mama Cocha
     "AHA-09": { // Curandero Chamán: muere en lugar de una humana tuya (si esa vale más)
-      reemplaza: (g, cur, muerta) => enZona(M.ubicar(g, cur.uid).jug, cur, "batalla") && es(g, muerta, HUM) && (carta(g, muerta).pv || 0) > (carta(g, cur).pv || 0),
+      sustituye: (g, cur, muerta) => enZona(M.ubicar(g, cur.uid).jug, cur, "batalla") && es(g, muerta, HUM),
     },
     "AHA-14": { // Warakusi
       usar: { etapas: ["nucleo1", "nucleo2", "batalla"], pasos: (g, ctx) => {

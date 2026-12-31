@@ -52,7 +52,10 @@ for (let p = 0; p < N; p++) {
     if (mios.length > 1 && Math.random() < 0.3) J(s, { tipo: "equipar", uid: uno(mios).uid, objetivo: uno(mios).uid });
     const ests = mios.filter((c) => c.cuartel !== undefined || C[c.carta].acuartelar);
     if (ests.length && Math.random() < 0.4) J(s, { tipo: "acuartelar", uid: uno(mios).uid, estructura: uno(ests).uid, bono: Math.random() < 0.5 ? "atk" : "def" });
+    for (const c of [...j.mausoleo]) if (c.carta === "VP-18") J(s, { tipo: "desde_mausoleo", uid: c.uid });
+    if (mios.length > 1 && Math.random() < 0.3) { const o = uno(mios), z = j.batalla.includes(o) ? "batalla" : "defensa"; if (j[z].includes(o)) J(s, { tipo: "cambiar", uid: uno(mios).uid, zona: z, casilla: j[z].indexOf(o) }); }
     J(s, { tipo: "ir_batalla" });
+    for (const c of [...j.mano]) if (["suceso", "objeto"].includes(C[c.carta].tipo) && Math.random() < 0.2) J(s, { tipo: "activar", uid: c.uid });
     for (const c of [...j.batalla, ...j.defensa].filter(Boolean)) {
       resp(); if (Math.random() < 0.3) J(s, { tipo: "usar_efecto", uid: c.uid });
       const r = g.jugadores.find((o) => o.equipo !== j.equipo); const o = [...r.batalla, ...r.defensa].filter(Boolean);

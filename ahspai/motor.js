@@ -23,6 +23,9 @@ const REGLAS = {
   retiradasPorTurno: 3,
   desdeReservaPorTurno: 3,
   respuestasDelAtacante: 3,
+  respuestasDelDefensor: 3,
+  emboscadasPorTurno: 2,
+  limiteTurnos: 0,
   recursosIniciales: { alimento: 4, capital: 4, creencia: 4 },
   casillas: { batalla: 5, defensa: 3, permanentes: 2 },
   mazos: {
@@ -59,6 +62,7 @@ function carta(g, inst) {
 //   Acuartelar: la estructura gana +1 ATK o +1 DEF por cada unidad adentro (lo elige el dueño).
 //   Nunca baja de 0 (las cartas no mueren por herida o contusión).
 // ------------------------------------------------------------------
+function bonoDe(est, u) { return u.bonoCuartel || (est.pos === "atk" ? "atk" : "def"); }
 function bonos(g, inst) {
   const lista = [];
   for (const m of inst.mods || []) lista.push({ ataque: m.ataque || 0, defensa: m.defensa || 0, texto: m.texto || "", dura: m.dura || "siempre" });
@@ -89,10 +93,8 @@ function bonos(g, inst) {
       }
     }
   }
-  // Unidades acuarteladas: +1 cada una al valor de la posición de la estructura
-  // (en defensa sube la defensa, en ataque sube el ataque; si la estructura cambia de posición, el bono la sigue)
   for (const u of inst.acuartelados || []) {
-    lista.push(inst.pos === "atk" ? { ataque: 1, defensa: 0, texto: "Acuartelada", dura: "aura" } : { ataque: 0, defensa: 1, texto: "Acuartelada", dura: "aura" });
+    lista.push(bonoDe(inst, u) === "atk" ? { ataque: 1, defensa: 0, texto: "Acuartelada", dura: "aura" } : { ataque: 0, defensa: 1, texto: "Acuartelada", dura: "aura" });
   }
   return lista;
 }
@@ -197,6 +199,7 @@ function crearPartida(config, cartas) {
     cola: [],             // efectos de cartas que se están resolviendo (ver "EFECTOS")
     pendiente: null,      // pregunta al jugador (elegir cartas u opción) que frena la cola
     ventana: null,
+    limiteTurnos: config.limiteTurnos === undefined ? REGLAS.limiteTurnos : config.limiteTurnos,
   };
 
   config.jugadores.forEach((j, asiento) => {
@@ -295,7 +298,7 @@ function sacarDe(lista, uid) {
 }
 function limpiarInst(inst) {
   inst.herida = 0; inst.contusion = 0; inst.ataco = false; inst.salioDeReserva = false; inst.pos = "atk";
-  inst.soloDefensa = false; inst.inbloqueable = false;
+  inst.soloDefensa = false; inst.inbloqueable = false; inst.usoDirecto = false; inst.sinAgrupar = undefined; inst.bonoCuartel = undefined;
   inst.mods = []; // al salir del tablero se pierden potenciadores y disminuciones
 }
 
@@ -330,6 +333,24 @@ function soltarEquipos(g, inst, ev) {
   for (const e of inst.equipos || []) { soltarEquipos(g, e, ev); limpiarInst(e); g.jugadores[e.dueno].mausoleo.push(e); ev.push({ tipo: "movida", uid: e.uid, carta: e.carta, de: "equipo", a: "mausoleo", jugador: e.dueno }); }
   inst.equipos = [];
 }
+function elegirQuienQueda(g, j, est, dentro, caben, conDano) {
+  const ids = new Set(dentro.map((u) => u.uid));
+  for (const u of dentro) j.mausoleo.push(u);
+  encolar(g, j.asiento, est, [
+    { op: "elegir", de: [{ j: "yo", zona: "mausoleo" }], filtro: { si: (gg, c) => ids.has(c.uid) }, min: caben, max: caben, titulo: `No caben todas en el tablero: elige ${caben} que se quedan. Las demás van al Mausoleo` },
+    { op: "fn", f: (gg, ctx, ev) => {
+      for (const u of dentro) {
+        const k = j.mausoleo.indexOf(u);
+        if (k < 0) continue;
+        const r = (ctx.vars.sel || []).includes(u) ? colocarEn(gg, j, u, u.pos) : null;
+        if (!r) { soltarEquipos(gg, u, ev); limpiarInst(u); ev.push({ tipo: "sale_del_cuartel", jugador: j.asiento, uid: u.uid, carta: u.carta, a: "mausoleo" }); continue; }
+        j.mausoleo.splice(k, 1);
+        if (conDano) { if (u.pos === "def") contusionar(u); else herir(u); }
+        ev.push({ tipo: "sale_del_cuartel", jugador: j.asiento, uid: u.uid, carta: u.carta, a: r.zona, casilla: r.casilla, pos: u.pos });
+      }
+    } },
+  ], "cuartel");
+}
 function derrotar(g, inst, ev, equipoQueGana, sinSustituto) {
   const lugar = buscarEnCampo(g, inst.uid);
   if (!lugar) return;
@@ -338,7 +359,7 @@ function derrotar(g, inst, ev, equipoQueGana, sinSustituto) {
     if (c === inst || !d || !d.sustituye || !d.sustituye(g, c, inst)) continue;
     const matadorAntes = g._matador;
     const caer = (quien) => [{ op: "fn", f: (gg, ctx, ev2) => { gg._matador = matadorAntes; derrotar(gg, quien, ev2, equipoQueGana, true); gg._matador = null; } }];
-    encolar(g, lugar.jug.asiento, c, [{ op: "opcion", titulo: `${carta(g, c).nombre}: ¿la descartas para salvar ${carta(g, inst).nombre}?`, opciones: ["Sí, salvar la estructura", "No"], ramas: [caer(c), caer(inst)] }], "sustituir");
+    encolar(g, lugar.jug.asiento, c, [{ op: "opcion", titulo: `${carta(g, c).nombre}: ¿la descartas para salvar ${carta(g, inst).nombre}?`, opciones: ["Sí, salvarla", "No"], ramas: [caer(c), caer(inst)] }], "sustituir");
     return;
   }
   // Una carta puede morir en su lugar (Curandero Chamán)
@@ -367,6 +388,7 @@ function derrotar(g, inst, ev, equipoQueGana, sinSustituto) {
   const jd = lugar.jug;
   const libres = [[lugar.zona, lugar.casilla]];
   for (const z of ["defensa", "batalla"]) jd[z].forEach((c, k) => { if (!c && !(z === lugar.zona && k === lugar.casilla)) libres.push([z, k]); });
+  if (!aReserva && dentro.length > libres.length) elegirQuienQueda(g, jd, inst, dentro.splice(0), libres.length, true);
   for (const u of dentro) {
     if (aReserva) {
       soltarEquipos(g, u, ev); limpiarInst(u); u.entroReserva = g.turno; jd.reserva.push(u);
@@ -426,6 +448,12 @@ function pasarTurno(g, ev) {
   // El "Daño" (y todo lo que dura un turno) se borra al terminar el turno
   for (const x of g.jugadores) for (const c of cartasEnTablero(x)) quitarMods(c, (m) => m.dura === "turno");
   g.ventana = null;
+  if (g.limiteTurnos && g.turno >= g.limiteTurnos * g.jugadores.length) {
+    const orden = Object.keys(g.equipos).map(Number).filter((e) => g.jugadores.some((x) => x.equipo === e && !x.eliminado)).sort((x, y) => g.equipos[y].pv - g.equipos[x].pv);
+    const empate = orden.length > 1 && g.equipos[orden[0]].pv === g.equipos[orden[1]].pv;
+    terminar(g, empate ? null : orden[0], ev, "limite_de_turnos");
+    return;
+  }
   g.actual = (g.actual + 1) % g.jugadores.length;
   empezarTurno(g, ev);
 }
@@ -446,6 +474,19 @@ function resolverAtaque(g, ev) {
   const a = g.ataque;
   g.ataque = null;
   if (a.anulado) return; // Santo Grial
+  const enPie = (a.emboscadas || []).filter((u) => buscarEnCampo(g, u));
+  if (enPie.length) {
+    const atacan = [a.atacante, ...(a.grupo || [])].filter((u) => buscarEnCampo(g, u));
+    if (enPie.length > 1 && atacan.length > 1) {
+      g.ataque = { ...a, atacante: atacan[0], grupo: undefined, objetivo: enPie[0], emboscadas: undefined };
+      resolverAtaque(g, ev);
+      if (g.fase === "terminada") return;
+      g.ataque = { ...a, atacante: atacan[1], grupo: atacan.slice(2), objetivo: enPie[1], emboscadas: undefined };
+      resolverAtaque(g, ev);
+      return;
+    }
+    a.objetivo = enPie[0];
+  }
   const lugarA = buscarEnCampo(g, a.atacante);
   if (!lugarA) return; // el atacante ya no está
   const atacante = lugarA.inst;
@@ -468,6 +509,7 @@ function resolverAtaque(g, ev) {
     if (!puedeAtacarDirecto(g, rival, a.demoledor)) { ev.push({ tipo: "ataque_anulado", motivo: "campo_ya_no_vacio" }); return; }
     ev.push({ tipo: "ataque_directo", atacante: atacante.uid, jugador: rival.asiento });
     darPuntos(g, yo.equipo, 1, ev, "ataque_directo");
+    if (g.fase !== "terminada") for (const c of grupo) disparar(g, c, "alAtacarDirecto", yo.asiento, { rival: rival.asiento });
     return;
   }
 
@@ -597,17 +639,44 @@ function mover(g, inst, destino, jugDestino, ev, extra) {
 // Lo que pasa cuando una carta deja el tablero (no por derrota): equipos al mausoleo, acuartelados salen
 function salirDelTablero(g, inst, j, ev) {
   soltarEquipos(g, inst, ev);
+  const caben = [...j.batalla, ...j.defensa].filter((c) => !c).length;
+  if ((inst.acuartelados || []).length > caben && caben > 0) elegirQuienQueda(g, j, inst, inst.acuartelados.splice(0), caben, false);
   for (const u of inst.acuartelados || []) { const r = colocarEn(g, j, u, u.pos); if (!r) { soltarEquipos(g, u, ev); limpiarInst(u); j.mausoleo.push(u); } }
   inst.acuartelados = [];
 }
 
 // Filtros para elegir cartas: { tipo, especie, clase, alineamiento, naturaleza, elemento, nombre, sobrenatural,
 //   maxAtaque, maxDefensa, maxAtkODef, excluir, noElemento }  (los arrays son "cualquiera de")
+function rasgos(g, inst) {
+  const c = carta(g, inst);
+  if (c.tipo !== "unidad") return c;
+  const jo = duenoEnTablero(g, inst);
+  if (!jo) return c;
+  let r = c;
+  for (const x of g.jugadores) for (const f of cartasEnTablero(x)) {
+    const d = EF.cartas[f.carta];
+    const t = d && d.transforma ? d.transforma(c, x, jo) : null;
+    if (t) r = { ...r, ...t };
+  }
+  return r;
+}
+function agrupable(g, c) {
+  return tieneAccion(g, c, "agrupar") && c.pos === "atk" && !c.ataco && !c.soloDefensa && c.sinAgrupar !== g.turno && !(c.noAtacaHasta !== undefined && g.turno <= c.noAtacaHasta);
+}
+function seAgrupan(g, a, b) {
+  const pide = (x, otra) => { const f = (EF.cartas[x.carta] || {}).agruparCon; return !f || filtro(f)(g, otra); };
+  return pide(a, b) && pide(b, a);
+}
+function agrupaCon(g, j, inst) {
+  if (g.etapa !== "batalla" || g.actual !== j.asiento || !agrupable(g, inst)) return [];
+  if (g.jugadores.some((x) => cartasEnTablero(x).some((c) => (EF.cartas[c.carta] || {}).anulaAgrupar))) return [];
+  return j.batalla.filter((c) => c && c !== inst && agrupable(g, c) && seAgrupan(g, inst, c)).map((c) => c.uid);
+}
 function filtro(f) {
   const lista = (x) => (x === undefined ? null : Array.isArray(x) ? x : [x]);
   const prueba = (g, inst) => {
-    const c = carta(g, inst);
-    if (!c) return false;
+    if (!carta(g, inst)) return false;
+    const c = rasgos(g, inst);
     const en = (v, l) => !l || l.includes(v);
     if (!en(c.tipo, lista(f.tipo))) return false;
     if (f.especie && !lista(f.especie).includes(c.sobrenatural ? "sobrenatural" : c.especie) && !lista(f.especie).includes(c.especie)) return false;
@@ -675,6 +744,12 @@ function ejecutar(g, ev) {
   }
   // Si un ataque estaba esperando que terminara una respuesta, se resuelve ahora
   if (!g.cola.length && !g.pendiente && g.ataque && g.ataque.respondido && g.fase !== "terminada") {
+    const a = g.ataque;
+    if (!a.anulado && (a.usadas || 0) < REGLAS.respuestasDelDefensor && buscarEnCampo(g, a.atacante)) {
+      a.respondido = false;
+      if (puedeResponder(g, a.defensores.map((x) => g.jugadores[x]))) { ev.push({ tipo: "esperando_respuesta", defensores: a.defensores }); return; }
+      a.respondido = true;
+    }
     resolverAtaque(g, ev);
     if (g.cola.length) ejecutar(g, ev);
   }
@@ -707,7 +782,9 @@ function abrirVentana(g, por, uid, ronda, ev) {
   if (!l) return;
   const jugadores = rivales(g, g.jugadores[por]).filter((x) => jugablesReaccion(g, x).length).map((x) => x.asiento);
   if (!jugadores.length) return;
-  g.ventana = { por, uid, carta: l.inst.carta, jugadores, ronda, usadas: 0 };
+  const usadas = ronda && g.ataque ? g.ataque.contestadas || 0 : 0;
+  if (ronda && usadas >= REGLAS.respuestasDelAtacante) return;
+  g.ventana = { por, uid, carta: l.inst.carta, jugadores, ronda, usadas };
   ev.push({ tipo: "esperando_reaccion", por, carta: l.inst.carta, jugadores });
 }
 function responderVentana(g, j, accion, ev) {
@@ -729,6 +806,7 @@ function responderVentana(g, j, accion, ev) {
   g._responde = null;
   g.cola = [...g.cola, ...enEspera];
   v.usadas++;
+  if (v.ronda && g.ataque) g.ataque.contestadas = v.usadas;
   if (v.ronda === 0) {
     g.ventana = null;
     abrirVentana(g, j.asiento, inst.uid, 1, ev);
@@ -743,7 +821,9 @@ function ponerEnJuego(g, j, inst, l, accion, como, ev) {
   ev.push({ tipo: "bajada", jugador: j.asiento, uid: inst.uid, carta: inst.carta, zona: r.zona, casilla: r.casilla, pos: inst.pos, costo: costoDe(g, inst), como });
   if (como === "emboscar") {
     delete g.ataque.directo;
-    g.ataque.objetivo = inst.uid;
+    g.ataque.emboscadas = [...(g.ataque.emboscadas || []), inst.uid];
+    if (g.ataque.emboscadas.length === 1) g.ataque.objetivo = inst.uid;
+    j.emboscadas = { turno: g.turno, n: emboscadasDe(g, j) + 1 };
     ev.push({ tipo: "emboscada", jugador: j.asiento, uid: inst.uid, atacante: g.ataque.atacante });
   }
   if (c.genera) { const rec = g.equipos[j.equipo].recursos; for (const x of RECURSOS) rec[x] += c.genera[x] || 0; }
@@ -829,6 +909,11 @@ function equiparA(g, obj, objetivo, ev, mods) {
 }
 
 // ---- ¿Qué cartas de la mano puede jugar este jugador como respuesta a un ataque? ----
+function emboscadasDe(g, j) { return j.emboscadas && j.emboscadas.turno === g.turno ? j.emboscadas.n : 0; }
+function cabeEmboscada(g, j) {
+  const enEste = (g.ataque.emboscadas || []).length;
+  return enEste < Math.min(REGLAS.emboscadasPorTurno, 1 + (g.ataque.grupo || []).length) && emboscadasDe(g, j) < REGLAS.emboscadasPorTurno;
+}
 function jugablesDefensa(g, j) {
   if (!g.ataque || g.ataque.respondido || !g.ataque.defensores.includes(j.asiento) || g.pendiente) return [];
   const out = [];
@@ -839,6 +924,7 @@ function jugablesDefensa(g, j) {
     if (!extraOk(g, j, c)) continue;
     if (puedePagar(g, j, costoDe(g, c))) continue;
     if (k.tipo === "unidad" && casillaLibre(j, "batalla") < 0 && casillaLibre(j, "defensa") < 0) continue;
+    if (k.tipo === "unidad" && embosca && !cabeEmboscada(g, j)) continue;
     out.push({ uid: c.uid, como: embosca ? "emboscar" : "reaccion" });
   }
   return out;
@@ -851,6 +937,7 @@ function responderAtaque(g, j, accion, ev) {
   const inst = l.inst;
   pagar(g, j, costoDe(g, inst));
   g.ataque.respondido = true;
+  g.ataque.usadas = (g.ataque.usadas || 0) + 1;
   ponerEnJuego(g, j, inst, l, accion, ok.como, ev);
   abrirVentana(g, j.asiento, inst.uid, 1, ev);
   return { ok: true, eventos: ev };
@@ -1037,7 +1124,7 @@ function jugarInterno(g, asiento, accion) {
       if (inst.ataco) return mal("ya_ataco_este_turno");
       j[lugarU.zona][lugarU.casilla] = null;
       // La estructura gana +1 según su posición: en defensa +1 DEF, en ataque +1 ATK
-      inst.bonoCuartel = est.pos === "atk" ? "atk" : "def";
+      inst.bonoCuartel = ["atk", "def"].includes(accion.bono) ? accion.bono : est.pos === "atk" ? "atk" : "def";
       inst.acuarteloTurno = g.turno;
       est.acuartelados.push(inst);
       ev.push({ tipo: "acuartelada", jugador: j.asiento, uid: inst.uid, carta: inst.carta, estructura: est.uid, desde: "campo", bono: inst.bonoCuartel });
@@ -1136,6 +1223,16 @@ function jugarInterno(g, asiento, accion) {
       return { ok: true, eventos: ev };
     }
 
+    case "desde_mausoleo": {
+      if (!enNucleo) return mal("solo_en_nucleo");
+      const inst = j.mausoleo.find((c) => c.uid === Number(accion.uid));
+      const def = inst && (EF.cartas[inst.carta] || {}).enMausoleo;
+      if (!def) return mal("carta_no_esta");
+      if (!def.puede(g, j, inst)) return mal("no_cumple_la_condicion");
+      mover(g, inst, "mano", j, ev);
+      return { ok: true, eventos: ev };
+    }
+
     // Hospitalidad (N): quita Herida y Contusión a N cartas de tu tablero (1 vez por turno por carta)
     case "hospitalidad": {
       if (e === "robo") return mal("primero_roba");
@@ -1188,6 +1285,8 @@ function jugarInterno(g, asiento, accion) {
         if (!(casilla >= 0 && casilla < j[zona].length)) return mal("casilla_invalida");
         const otra = j[zona][casilla];
         if (otra && carta(g, otra).movil === false) return mal("la_otra_carta_es_inmovil");
+        if (otra && otra.ataco) return mal("la_otra_carta_ya_ataco");
+        if (carta(g, inst).tipo === "estructura" && zona !== "defensa") return mal("estructura_solo_en_defensa");
         if (otra && carta(g, otra).tipo === "estructura" && lugar.zona !== "defensa") return mal("estructura_solo_en_defensa");
         j[lugar.zona][lugar.casilla] = otra; // intercambio (o deja vacío)
         j[zona][casilla] = inst;
@@ -1286,6 +1385,8 @@ function jugarInterno(g, asiento, accion) {
         if (!lu || lu.jug !== j || lu.zona !== "batalla" || lu.inst === atacante || grupo.includes(lu.inst.uid)) return mal("carta_del_grupo_invalida");
         const x = lu.inst;
         if (!tieneAccion(g, x, "agrupar") || !tieneAccion(g, atacante, "agrupar")) return mal("solo_cartas_con_agrupar");
+        if (x.sinAgrupar === g.turno || atacante.sinAgrupar === g.turno) return mal("no_puede_agruparse_en_este_ataque");
+        if (![atacante.uid, ...grupo].every((y) => seAgrupan(g, buscarEnCampo(g, y).inst, x))) return mal("esas_cartas_no_se_agrupan_entre_si");
         if (x.pos !== "atk" || x.ataco || x.soloDefensa || (x.noAtacaHasta !== undefined && g.turno <= x.noAtacaHasta)) return mal("esa_carta_no_puede_atacar");
         grupo.push(x.uid);
       }
@@ -1372,10 +1473,18 @@ function portadores(g, asiento, idCarta, objetivo, menos) {
 function vistaCarta(g, inst, asiento) {
   if (!inst) return null;
   const regla = reglaCuartel(carta(g, inst));
-  const cuartel = regla ? { max: regla.max, especies: regla.especies, comun: regla.comun, espiritista: regla.espiritista, unidades: (inst.acuartelados || []).map((u) => ({ uid: u.uid, carta: u.carta, pos: u.pos, bono: inst.pos === "atk" ? "atk" : "def", herida: u.herida || 0, contusion: u.contusion || 0, ...(asiento === undefined ? {} : usos(g, u, asiento)) })) } : undefined;
+  const cuartel = regla ? { max: regla.max, especies: regla.especies, comun: regla.comun, espiritista: regla.espiritista, unidades: (inst.acuartelados || []).map((u) => ({ uid: u.uid, carta: u.carta, pos: u.pos, bono: bonoDe(inst, u), herida: u.herida || 0, contusion: u.contusion || 0, ...(asiento === undefined ? {} : usos(g, u, asiento)) })) } : undefined;
   const defEf = EF.cartas[inst.carta] || {};
   const nucleo = asiento !== undefined && g.actual === asiento && ["nucleo1", "nucleo2"].includes(g.etapa);
   const extra = asiento === undefined ? {} : usos(g, inst, asiento);
+  if (asiento !== undefined) {
+    const ag = agrupaCon(g, g.jugadores[asiento], inst);
+    if (ag.length) extra.agrupa_con = ag;
+    if (nucleo && carta(g, inst).movil !== false && !inst.ataco) {
+      const l = buscarEnCampo(g, inst.uid), mia = g.jugadores[asiento], esE = (c) => carta(g, c).tipo === "estructura";
+      if (l) extra.cambia_con = ["batalla", "defensa"].flatMap((z) => mia[z].filter((c) => c && c !== inst && carta(g, c).movil !== false && !c.ataco && !(esE(inst) && z !== "defensa") && !(esE(c) && l.zona !== "defensa")).map((c) => c.uid));
+    }
+  }
   if (nucleo && defEf.equipable) extra.equipa_a = portadores(g, asiento, inst.carta, defEf.equipable.objetivo, [inst]);
   return {
     cuartel,
@@ -1417,6 +1526,9 @@ function vistaPara(g, asiento) {
     // Cartas que puedo jugar como respuesta al ataque (Emboscar / Reacción)
     jugables_defensa: !g.jugadores[asiento] ? [] : g.ventana ? (g.ventana.jugadores.includes(asiento) ? jugablesReaccion(g, g.jugadores[asiento]) : []) : jugablesDefensa(g, g.jugadores[asiento]),
     ventana: g.ventana ? { por: g.ventana.por, uid: g.ventana.uid, carta: g.ventana.carta, jugadores: g.ventana.jugadores, ronda: g.ventana.ronda, quedan: g.ventana.ronda ? REGLAS.respuestasDelAtacante - g.ventana.usadas : 1 } : null,
+    limite_turnos: g.limiteTurnos || 0,
+    respuestas_quedan: g.ataque ? REGLAS.respuestasDelDefensor - (g.ataque.usadas || 0) : 0,
+    del_mausoleo: g.jugadores[asiento] && g.actual === asiento && ["nucleo1", "nucleo2"].includes(g.etapa) ? g.jugadores[asiento].mausoleo.filter((c) => { const d = (EF.cartas[c.carta] || {}).enMausoleo; return d && d.puede(g, g.jugadores[asiento], c); }).map((c) => ({ uid: c.uid, carta: c.carta })) : [],
     anula_agrupar: g.jugadores.some((x) => cartasEnTablero(x).some((c) => (EF.cartas[c.carta] || {}).anulaAgrupar)),
     jugadores: g.jugadores.map((j) => {
       const mio = j.asiento === asiento;
