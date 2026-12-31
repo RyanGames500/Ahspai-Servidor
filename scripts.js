@@ -198,8 +198,31 @@ function ahspaiVolver(api, pid, usuario) {
   return false;
 }
 
+const PAGINA_CREADOR = require("path").join(__dirname, "ahspai", "creador.html");
+
 module.exports = {
   onConnect(api, p) {},
+
+  onHttp(req, res) {
+    const ruta = String(req.url || "").split("?")[0].replace(/\/+$/, "");
+    if (ruta === "/creador") {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff" });
+      res.end(require("fs").readFileSync(PAGINA_CREADOR));
+      return true;
+    }
+    if (ruta === "/creador/app.json") {
+      res.writeHead(200, { "Content-Type": "application/manifest+json; charset=utf-8" });
+      res.end(JSON.stringify({ name: "ASHPAI Códigos", short_name: "ASHPAI Códigos", start_url: "/creador", display: "standalone", background_color: "#14100c", theme_color: "#14100c", icons: [{ src: "/creador/icono.png", sizes: "192x192", type: "image/png" }] }));
+      return true;
+    }
+    if (ruta === "/creador/icono.png") {
+      const m = /rel="icon" href="data:image\/png;base64,([^"]+)"/.exec(require("fs").readFileSync(PAGINA_CREADOR, "utf8"));
+      res.writeHead(200, { "Content-Type": "image/png" });
+      res.end(Buffer.from(m[1], "base64"));
+      return true;
+    }
+    return false;
+  },
 
   onJoinRoom(api, p, roomId) {
     // Partida rápida: cuando la sala del matchmaking se llena, empieza sola
@@ -278,7 +301,7 @@ module.exports = {
         conMazo(p.id, r);
         ahspaiEnviarCatalogo(api, p.id);
         // El Contador Ashpai no se mete a partidas: solo usa la cuenta
-        r.volvio_a_partida = data?.app === "contador" ? false : ahspaiVolver(api, p.id, r.perfil.usuario);
+        r.volvio_a_partida = ["contador", "codigos"].includes(data?.app) ? false : ahspaiVolver(api, p.id, r.perfil.usuario);
         return r;
       }
       if (name === "cuenta_token") {
@@ -289,7 +312,7 @@ module.exports = {
         conMazo(p.id, r);
         ahspaiEnviarCatalogo(api, p.id);
         // El Contador Ashpai no se mete a partidas: solo usa la cuenta
-        r.volvio_a_partida = data?.app === "contador" ? false : ahspaiVolver(api, p.id, r.perfil.usuario);
+        r.volvio_a_partida = ["contador", "codigos"].includes(data?.app) ? false : ahspaiVolver(api, p.id, r.perfil.usuario);
         return r;
       }
       const usuario = sesiones.get(p.id);
@@ -298,9 +321,14 @@ module.exports = {
       // Contador Ashpai: códigos de regalo y torneos
       if (name === "cuenta_canjear") {
         if (demasiadosIntentos(p.id)) throw new Error("espera_un_minuto");
-        return await CUENTAS.canjearCodigo(usuario, data?.codigo);
+        const r = await CUENTAS.canjearCodigo(usuario, data?.codigo);
+        if (data?.app === "juego") { delete r.nombres; delete r.cartas; delete r.nuevas; }
+        return r;
       }
       if (name === "cuenta_crear_codigos") return await CUENTAS.crearCodigos(usuario, data?.premio, data?.cantidad, data?.usos, data?.nota);
+      if (name === "cuenta_codigos") return await CUENTAS.listaCodigos(usuario);
+      if (name === "cuenta_codigo_guardar") return await CUENTAS.guardarCodigo(usuario, data);
+      if (name === "cuenta_codigo_prender") return await CUENTAS.prenderCodigo(usuario, data?.codigo, data?.activo);
       if (name === "cuenta_ver_codigos") return await CUENTAS.verCodigos(usuario);
       if (name === "cuenta_torneo_campeon") return await CUENTAS.torneoCampeon(usuario, data?.campeon, data?.jugadores, data?.nombre);
       if (name === "cuenta_elegir_mazo") return conMazo(p.id, await CUENTAS.elegirMazo(usuario, data?.mazo));

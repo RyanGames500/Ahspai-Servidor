@@ -606,6 +606,7 @@ function onMessage(c, raw) {
 // Servidor HTTP + WebSocket
 // ------------------------------------------------------------------
 const httpServer = http.createServer((req, res) => {
+  try { if (typeof scripts.onHttp === "function" && scripts.onHttp(req, res)) return; } catch (e) { log("Error en onHttp:", e.message); }
   const perGame = {};
   for (const c of clients.values()) if (c.ready) perGame[c.gameId] = (perGame[c.gameId] || 0) + 1;
   res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });

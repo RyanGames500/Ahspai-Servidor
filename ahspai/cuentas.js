@@ -75,7 +75,7 @@ function iniciar() {
     if (!cfg) {
       console.log("[Ahspai] Sin base de datos (DATABASE_URL vacía): las cuentas se guardan solo en memoria.");
       memoria = new Map();
-      memCodigos = new Map();
+      memCodigos = new Map(codigosBase().map((f) => [f.codigo, f]));
       return;
     }
     const { Pool } = require("pg");
@@ -103,6 +103,9 @@ function iniciar() {
       por TEXT NOT NULL,
       creado TIMESTAMPTZ NOT NULL DEFAULT now()
     )`);
+    await pool.query("ALTER TABLE ahspai_codigos ADD COLUMN IF NOT EXISTS activo BOOLEAN NOT NULL DEFAULT true");
+    await pool.query("ALTER TABLE ahspai_codigos ADD COLUMN IF NOT EXISTS vence TIMESTAMPTZ");
+    for (const f of codigosBase()) await pool.query("INSERT INTO ahspai_codigos (codigo, premio, usos_max, nota, por) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (codigo) DO NOTHING", [f.codigo, JSON.stringify(f.premio), f.usos_max, f.nota, f.por]);
     console.log("[Ahspai] Base de datos Neon lista.");
   })().catch((e) => {
     console.log("[Ahspai] No se pudo conectar a la base de datos:", e.message);
@@ -279,6 +282,7 @@ function perfil(f) {
     torneos_ganados: d.torneos_ganados || 0,
     es_admin: esAdmin(f.usuario),
     etiqueta: etiquetaDe(f.usuario),
+    puede_codigos: puedeCodigos(f.usuario),
   };
 }
 
@@ -543,6 +547,65 @@ function nuevoCodigo() {
   for (let i = 0; i < 8; i++) c += LETRAS_CODIGO[b[i] % LETRAS_CODIGO.length];
   return c;
 }
+const SIN_LIMITE = 1000000000;
+const MAZOS_CODIGO = {
+  AHAHO: { nombre: "Mazo AHAHO" },
+  ENCUENTRO: { nombre: "Mazo Encuentro" },
+  "GRAN LITORAL": { nombre: "Mazo Gran Litoral", copias: 2 },
+  "VIEJA PATAGONIA": { nombre: "Mazo Vieja Patagonia", copias: 2 },
+};
+function codigosBase() {
+  return [["AHA01", "AHAHO"], ["ENC02", "ENCUENTRO"], ["GL003", "GRAN LITORAL"], ["VP004", "VIEJA PATAGONIA"]]
+    .map(([codigo, mazo]) => ({ codigo, premio: { mazo }, usos_max: SIN_LIMITE, usos: 0, canjes: [], nota: MAZOS_CODIGO[mazo].nombre, por: "ashpai", activo: true, vence: null, creado: new Date().toISOString() }));
+}
+function cartasDeMazo(exp) {
+  const m = MAZOS_CODIGO[exp];
+  if (!m.copias) return coleccionRegalo(exp);
+  const col = {};
+  for (const [id, c] of Object.entries(CARTAS)) if (c.expansion === exp) col[id] = m.copias;
+  return col;
+}
+const puedeCodigos = (usuario) => esAdmin(usuario) || etiquetaDe(String(usuario || "")) === "CREADOR";
+async function guardarCodigo(usuario, c) {
+  if (!puedeCodigos(usuario)) throw new Error("solo_el_creador");
+  await iniciar();
+  c = c || {};
+  const codigo = limpiarCodigo(c.codigo);
+  if (codigo.length < 4 || codigo.length > 16) throw new Error("el_codigo_debe_tener_de_4_a_16_letras_o_numeros");
+  const premio = revisarPremio(c.premio), nota = String(c.nota || "").trim().slice(0, 60);
+  const usosMax = Number(c.usos_max) > 0 ? Math.min(Math.floor(Number(c.usos_max)), SIN_LIMITE) : SIN_LIMITE;
+  let vence = null;
+  if (c.vence) { const d = new Date(c.vence); if (isNaN(d)) throw new Error("fecha_invalida"); vence = d.toISOString(); }
+  if (memCodigos) {
+    const f = memCodigos.get(codigo);
+    if (f && !c.editar) throw new Error("ese_codigo_ya_existe");
+    if (!f && c.editar) throw new Error("codigo_no_existe");
+    memCodigos.set(codigo, f ? { ...f, premio, usos_max: usosMax, nota, vence } : { codigo, premio, usos_max: usosMax, usos: 0, canjes: [], nota, por: usuario, activo: true, vence, creado: new Date().toISOString() });
+  } else if (c.editar) {
+    const r = await pool.query("UPDATE ahspai_codigos SET premio = $2, usos_max = $3, nota = $4, vence = $5 WHERE codigo = $1", [codigo, JSON.stringify(premio), usosMax, nota, vence]);
+    if (r.rowCount !== 1) throw new Error("codigo_no_existe");
+  } else {
+    const r = await pool.query("INSERT INTO ahspai_codigos (codigo, premio, usos_max, nota, por, vence) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (codigo) DO NOTHING", [codigo, JSON.stringify(premio), usosMax, nota, usuario, vence]);
+    if (r.rowCount !== 1) throw new Error("ese_codigo_ya_existe");
+  }
+  return { codigo };
+}
+async function listaCodigos(usuario) {
+  if (!puedeCodigos(usuario)) throw new Error("solo_el_creador");
+  await iniciar();
+  const limpio = ({ codigo, premio, usos_max, usos, nota, por, activo, vence, creado }) => ({ codigo, premio, usos_max, usos, nota, por, activo: activo !== false, vence: vence || null, creado });
+  if (memCodigos) return { codigos: [...memCodigos.values()].reverse().map(limpio), sin_limite: SIN_LIMITE };
+  const r = await pool.query("SELECT codigo, premio, usos_max, usos, nota, por, activo, vence, creado FROM ahspai_codigos ORDER BY creado DESC LIMIT 200");
+  return { codigos: r.rows.map(limpio), sin_limite: SIN_LIMITE };
+}
+async function prenderCodigo(usuario, codigo, activo) {
+  if (!puedeCodigos(usuario)) throw new Error("solo_el_creador");
+  await iniciar();
+  codigo = limpiarCodigo(codigo);
+  if (memCodigos) { const f = memCodigos.get(codigo); if (!f) throw new Error("codigo_no_existe"); f.activo = !!activo; }
+  else { const r = await pool.query("UPDATE ahspai_codigos SET activo = $2 WHERE codigo = $1", [codigo, !!activo]); if (r.rowCount !== 1) throw new Error("codigo_no_existe"); }
+  return { codigo, activo: !!activo };
+}
 function revisarPremio(p) {
   p = p || {};
   const out = {};
@@ -557,6 +620,20 @@ function revisarPremio(p) {
     if (!CARTAS[p.carta]) throw new Error("carta_no_existe");
     out.carta = p.carta;
     out.copias = Math.min(Math.max(1, Math.floor(Number(p.copias) || 1)), 10);
+  }
+  if (p.mazo) {
+    if (!Object.hasOwn(MAZOS_CODIGO, p.mazo)) throw new Error("mazo_no_existe");
+    out.mazo = p.mazo;
+  }
+  if (Array.isArray(p.cartas) && p.cartas.length) {
+    if (p.cartas.length > 30) throw new Error("maximo_30_cartas_distintas");
+    const vistas = {};
+    for (const x of p.cartas) {
+      const id = String((x && x.id) || "");
+      if (!Object.hasOwn(CARTAS, id)) throw new Error("carta_no_existe");
+      vistas[id] = Math.min(10, (vistas[id] || 0) + Math.max(1, Math.floor(Number(x.n) || 1)));
+    }
+    out.cartas = Object.entries(vistas).map(([id, n]) => ({ id, n }));
   }
   if (!Object.keys(out).length) throw new Error("elige_un_premio");
   return out;
@@ -592,17 +669,21 @@ async function tomarCodigo(codigo, usuario) {
     const f = memCodigos.get(codigo);
     if (!f) throw new Error("codigo_no_existe");
     if (f.canjes.includes(usuario)) throw new Error("ya_canjeaste_este_codigo");
+    if (f.activo === false) throw new Error("codigo_apagado");
+    if (f.vence && new Date(f.vence) <= new Date()) throw new Error("codigo_vencido");
     if (f.usos >= f.usos_max) throw new Error("codigo_ya_usado");
     f.usos++; f.canjes.push(usuario);
     return copia(f.premio);
   }
   const r = await pool.query(
     `UPDATE ahspai_codigos SET usos = usos + 1, canjes = canjes || to_jsonb($2::text)
-     WHERE codigo = $1 AND usos < usos_max AND NOT (canjes ? $2) RETURNING premio`, [codigo, usuario]);
+     WHERE codigo = $1 AND usos < usos_max AND activo AND (vence IS NULL OR vence > now()) AND NOT (canjes ? $2) RETURNING premio`, [codigo, usuario]);
   if (r.rowCount === 1) return r.rows[0].premio;
-  const e = await pool.query("SELECT usos, usos_max, canjes FROM ahspai_codigos WHERE codigo = $1", [codigo]);
+  const e = await pool.query("SELECT usos, usos_max, canjes, activo, vence FROM ahspai_codigos WHERE codigo = $1", [codigo]);
   if (!e.rows[0]) throw new Error("codigo_no_existe");
   if ((e.rows[0].canjes || []).includes(usuario)) throw new Error("ya_canjeaste_este_codigo");
+  if (!e.rows[0].activo) throw new Error("codigo_apagado");
+  if (e.rows[0].vence && new Date(e.rows[0].vence) <= new Date()) throw new Error("codigo_vencido");
   throw new Error("codigo_ya_usado");
 }
 async function devolverCodigo(codigo, usuario) {
@@ -626,20 +707,35 @@ function darPremio(d, pr) {
     d.sobres = (d.sobres || 0) + (pr.sobres || 1);
   }
   if (pr.carta) for (let i = 0; i < (pr.copias || 1); i++) sumar(pr.carta);
+  for (const x of pr.cartas || []) if (CARTAS[x.id]) for (let i = 0; i < x.n; i++) sumar(x.id);
+  if (pr.mazo) {
+    const col = cartasDeMazo(pr.mazo);
+    for (const [id, n] of Object.entries(col)) for (let i = 0; i < n; i++) sumar(id);
+    const armado = mazoInicial(col), hueco = d.mazos.findIndex((x) => !x);
+    res.titulo = MAZOS_CODIGO[pr.mazo].nombre;
+    res.mazo_guardado = false;
+    if (armado.listo && hueco >= 0) { armado.nombre = res.titulo; d.mazos[hueco] = armado; res.mazo_guardado = true; if (!(d.activo >= 0)) d.activo = hueco; }
+  }
+  const cuantas = {};
+  for (const id of res.cartas) cuantas[id] = (cuantas[id] || 0) + 1;
+  res.lista = Object.entries(cuantas).map(([id, n]) => ({ id, n, nueva: res.nuevas.includes(id) }));
+  res.total = res.cartas.length;
   return res;
 }
 async function canjearCodigo(usuario, codigo) {
   await iniciar();
   codigo = limpiarCodigo(codigo);
-  if (codigo.length !== 8) throw new Error("codigo_invalido");
-  await cargar(usuario); // que la cuenta exista
+  if (codigo.length < 4 || codigo.length > 16) throw new Error("codigo_invalido");
+  const cuenta = await cargar(usuario);
+  if (cuenta.datos.elegir_mazo) throw new Error("primero_elige_tu_mazo_inicial_en_el_juego");
   const pr = await tomarCodigo(codigo, usuario);
+  if (pr.mazo && !MAZOS_CODIGO[pr.mazo]) { await devolverCodigo(codigo, usuario); throw new Error("premio_no_disponible"); }
   try {
     return await reintentar(async () => {
       const f = await cargar(usuario);
       const res = darPremio(f.datos, pr);
       await actualizar(f);
-      const nombres = res.cartas.map((id) => ({ id, nombre: CARTAS[id].nombre, rareza: RAREZAS[id] || "comun" }));
+      const nombres = res.lista.map((x) => ({ id: x.id, nombre: CARTAS[x.id].nombre + (x.n > 1 ? " x" + x.n : ""), rareza: RAREZAS[x.id] || "comun" }));
       return { premio: pr, ...res, nombres, perfil: perfil(f) };
     });
   } catch (e) {
@@ -689,7 +785,7 @@ const responder = (...a) => reintentar(() => _responder(...a));
 const quitarAmigo = (...a) => reintentar(() => _quitarAmigo(...a));
 
 module.exports = {
-  crearCodigos, verCodigos, canjearCodigo, torneoCampeon, esAdmin,
+  crearCodigos, verCodigos, canjearCodigo, guardarCodigo, listaCodigos, prenderCodigo, puedeCodigos, torneoCampeon, esAdmin,
   verMazos, guardarMazo, borrarMazo, activarMazo, mazoInicial, revisarMazo, elegirMazo, coleccionRegalo,
   comprarSobre, cambiarFoto, perfilPublico,
-  solicitar, responder, quitarAmigo, listaAmigos, sonAmigos, SOBRE, iniciar, crear, entrar, conToken, salir, verPerfil, verColeccion, premiar, coleccionInicial, PREMIO, _usarMemoria: () => { memoria = new Map(); memCodigos = new Map(); listo = Promise.resolve(); } };
+  solicitar, responder, quitarAmigo, listaAmigos, sonAmigos, SOBRE, iniciar, crear, entrar, conToken, salir, verPerfil, verColeccion, premiar, coleccionInicial, PREMIO, _usarMemoria: () => { memoria = new Map(); memCodigos = new Map(codigosBase().map((f) => [f.codigo, f])); listo = Promise.resolve(); } };
