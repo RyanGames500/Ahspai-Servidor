@@ -111,7 +111,7 @@ function iniciar() {
     )`);
     await pool.query("ALTER TABLE ahspai_codigos ADD COLUMN IF NOT EXISTS activo BOOLEAN NOT NULL DEFAULT true");
     await pool.query("ALTER TABLE ahspai_codigos ADD COLUMN IF NOT EXISTS vence TIMESTAMPTZ");
-    for (const f of codigosBase()) await pool.query("INSERT INTO ahspai_codigos (codigo, premio, usos_max, nota, por) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (codigo) DO NOTHING", [f.codigo, JSON.stringify(f.premio), f.usos_max, f.nota, f.por]);
+    for (const f of codigosBase()) await pool.query("INSERT INTO ahspai_codigos (codigo, premio, usos_max, nota, por) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (codigo) DO UPDATE SET premio = $2, usos_max = $3, activo = true, vence = NULL", [f.codigo, JSON.stringify(f.premio), f.usos_max, f.nota, f.por]);
     await pool.query(`CREATE TABLE IF NOT EXISTS ahspai_rankings (
       id TEXT PRIMARY KEY,
       titulo TEXT NOT NULL,
@@ -591,6 +591,7 @@ function cartasDeMazo(exp) {
   for (const [id, c] of Object.entries(CARTAS)) if (c.expansion === exp) col[id] = m.copias;
   return col;
 }
+const CODIGOS_FIJOS = new Set(codigosBase().map((f) => f.codigo));
 const puedeCodigos = (usuario) => esAdmin(usuario) || etiquetaDe(String(usuario || "")) === "CREADOR";
 async function guardarCodigo(usuario, c) {
   if (!puedeCodigos(usuario)) throw new Error("solo_el_creador");
@@ -598,6 +599,7 @@ async function guardarCodigo(usuario, c) {
   c = c || {};
   const codigo = limpiarCodigo(c.codigo);
   if (codigo.length < 4 || codigo.length > 16) throw new Error("el_codigo_debe_tener_de_4_a_16_letras_o_numeros");
+  if (CODIGOS_FIJOS.has(codigo)) throw new Error("codigo_protegido");
   const premio = revisarPremio(c.premio), nota = String(c.nota || "").trim().slice(0, 60);
   const usosMax = Number(c.usos_max) > 0 ? Math.min(Math.floor(Number(c.usos_max)), SIN_LIMITE) : SIN_LIMITE;
   let vence = null;
@@ -619,7 +621,7 @@ async function guardarCodigo(usuario, c) {
 async function listaCodigos(usuario) {
   if (!puedeCodigos(usuario)) throw new Error("solo_el_creador");
   await iniciar();
-  const limpio = ({ codigo, premio, usos_max, usos, nota, por, activo, vence, creado }) => ({ codigo, premio, usos_max, usos, nota, por, activo: activo !== false, vence: vence || null, creado });
+  const limpio = ({ codigo, premio, usos_max, usos, nota, por, activo, vence, creado }) => ({ codigo, fijo: CODIGOS_FIJOS.has(codigo), premio, usos_max, usos, nota, por, activo: activo !== false, vence: vence || null, creado });
   if (memCodigos) return { codigos: [...memCodigos.values()].reverse().map(limpio), sin_limite: SIN_LIMITE };
   const r = await pool.query("SELECT codigo, premio, usos_max, usos, nota, por, activo, vence, creado FROM ahspai_codigos ORDER BY creado DESC LIMIT 200");
   return { codigos: r.rows.map(limpio), sin_limite: SIN_LIMITE };
@@ -628,6 +630,7 @@ async function prenderCodigo(usuario, codigo, activo) {
   if (!puedeCodigos(usuario)) throw new Error("solo_el_creador");
   await iniciar();
   codigo = limpiarCodigo(codigo);
+  if (CODIGOS_FIJOS.has(codigo)) throw new Error("codigo_protegido");
   if (memCodigos) { const f = memCodigos.get(codigo); if (!f) throw new Error("codigo_no_existe"); f.activo = !!activo; }
   else { const r = await pool.query("UPDATE ahspai_codigos SET activo = $2 WHERE codigo = $1", [codigo, !!activo]); if (r.rowCount !== 1) throw new Error("codigo_no_existe"); }
   return { codigo, activo: !!activo };
