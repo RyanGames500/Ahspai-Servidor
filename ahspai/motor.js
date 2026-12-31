@@ -295,7 +295,7 @@ function sacarDe(lista, uid) {
 }
 function limpiarInst(inst) {
   inst.herida = 0; inst.contusion = 0; inst.ataco = false; inst.salioDeReserva = false; inst.pos = "atk";
-  inst.soloDefensa = false; inst.inbloqueable = false; inst.usoDirecto = false; inst.sinAgrupar = undefined; inst.bonoCuartel = undefined;
+  inst.soloDefensa = false; inst.inbloqueable = false; inst.usoDirecto = false; inst.sinAgrupar = undefined; inst.movioTurno = undefined; inst.bonoCuartel = undefined;
   inst.mods = []; // al salir del tablero se pierden potenciadores y disminuciones
 }
 
@@ -588,11 +588,14 @@ function ubicar(g, uid) {
   }
   return null;
 }
+function zonasDe(c) { return c.tipo === "estructura" ? ["defensa"] : c.movil === false ? ["batalla"] : ["batalla", "defensa"]; }
+function hayLugar(j, c) { return zonasDe(c).some((z) => casillaLibre(j, z) >= 0); }
 function casillaLibre(j, zona) { const i = j[zona].findIndex((c) => !c); return i; }
 // Pone una carta en el tablero del jugador (unidades en batalla, estructuras en defensa). false si no hay lugar.
 function colocarEn(g, j, inst, pos, zonaPreferida) {
   const c = carta(g, inst);
-  const zonas = c.tipo === "estructura" ? ["defensa"] : (zonaPreferida === "defensa" ? ["defensa", "batalla"] : ["batalla", "defensa"]);
+  const zonas = zonasDe(c);
+  if (zonaPreferida === "defensa") zonas.reverse();
   for (const z of zonas) {
     const k = casillaLibre(j, z);
     if (k >= 0) { j[z][k] = inst; inst.pos = pos || inst.pos || "atk"; return { zona: z, casilla: k }; }
@@ -605,7 +608,7 @@ function mover(g, inst, destino, jugDestino, ev, extra) {
   const dueno = g.jugadores[inst.dueno] || (lugar && lugar.jug);
   const j = jugDestino || dueno;
   if (destino === "colocar") {
-    if (casillaLibre(j, carta(g, inst).tipo === "estructura" ? "defensa" : "batalla") < 0 && casillaLibre(j, "defensa") < 0) return false;
+    if (!hayLugar(j, carta(g, inst))) return false;
   }
   if (lugar) {
     lugar.quitar();
@@ -656,7 +659,7 @@ function seAgrupan(g, a, b) {
   return pide(a, b) && pide(b, a);
 }
 function agrupaCon(g, j, inst) {
-  if (g.etapa !== "batalla" || g.actual !== j.asiento || !agrupable(g, inst)) return [];
+  if (g.etapa !== "batalla" || g.actual !== j.asiento || !agrupable(g, inst) || !j.batalla.includes(inst)) return [];
   if (g.jugadores.some((x) => cartasEnTablero(x).some((c) => (EF.cartas[c.carta] || {}).anulaAgrupar))) return [];
   return j.batalla.filter((c) => c && c !== inst && agrupable(g, c) && seAgrupan(g, inst, c)).map((c) => c.uid);
 }
@@ -761,7 +764,7 @@ function jugablesReaccion(g, j) {
   if (!j.pantallas || j.eliminado) return [];
   return [...j.mano, ...j.sobrenatural].filter((c) => {
     if (!tieneAccion(g, c, "reaccion") || !extraOk(g, j, c) || puedePagar(g, j, costoDe(g, c))) return false;
-    return carta(g, c).tipo !== "unidad" || casillaLibre(j, "batalla") >= 0 || casillaLibre(j, "defensa") >= 0;
+    return carta(g, c).tipo !== "unidad" || hayLugar(j, carta(g, c));
   }).map((c) => ({ uid: c.uid, como: "reaccion" }));
 }
 function abrirVentana(g, por, uid, ronda, ev) {
@@ -903,7 +906,7 @@ function jugablesDefensa(g, j) {
     if (!embosca && !reacciona) continue;
     if (!extraOk(g, j, c)) continue;
     if (puedePagar(g, j, costoDe(g, c))) continue;
-    if (k.tipo === "unidad" && casillaLibre(j, "batalla") < 0 && casillaLibre(j, "defensa") < 0) continue;
+    if (k.tipo === "unidad" && !hayLugar(j, k)) continue;
     const cabe = k.tipo !== "unidad" || cabeEmboscada(g);
     if (!reacciona && !cabe) continue;
     out.push({ uid: c.uid, como: embosca && cabe ? "emboscar" : "reaccion" });
@@ -1057,6 +1060,7 @@ function jugarInterno(g, asiento, accion) {
       if (c.tipo !== "unidad" && c.tipo !== "estructura") return mal("solo_unidades_o_estructuras");
       // Unidades a la zona de batalla, estructuras a la defensiva
       const zona = c.tipo === "estructura" ? "defensa" : (accion.zona === "defensa" ? "defensa" : "batalla");
+      if (!zonasDe(c).includes(zona)) return mal("unidad_inmovil_solo_en_la_zona_de_batalla");
       const casilla = Math.floor(Number(accion.casilla));
       if (!(casilla >= 0 && casilla < j[zona].length)) return mal("casilla_invalida");
       if (j[zona][casilla]) return mal("casilla_ocupada");
@@ -1264,12 +1268,17 @@ function jugarInterno(g, asiento, accion) {
         const casilla = Math.floor(Number(accion.casilla));
         if (!(casilla >= 0 && casilla < j[zona].length)) return mal("casilla_invalida");
         const otra = j[zona][casilla];
+        if (otra === inst) return mal("ya_esta_en_esa_casilla");
+        if (inst.movioTurno === g.turno) return mal("esa_carta_ya_se_movio_este_turno");
+        if (otra && otra.movioTurno === g.turno) return mal("la_otra_carta_ya_se_movio_este_turno");
         if (otra && carta(g, otra).movil === false) return mal("la_otra_carta_es_inmovil");
         if (otra && otra.ataco) return mal("la_otra_carta_ya_ataco");
         if (carta(g, inst).tipo === "estructura" && zona !== "defensa") return mal("estructura_solo_en_defensa");
         if (otra && carta(g, otra).tipo === "estructura" && lugar.zona !== "defensa") return mal("estructura_solo_en_defensa");
         j[lugar.zona][lugar.casilla] = otra; // intercambio (o deja vacío)
         j[zona][casilla] = inst;
+        inst.movioTurno = g.turno;
+        if (otra) otra.movioTurno = g.turno;
       }
       ev.push({ tipo: "cambio", jugador: j.asiento, uid: inst.uid, pos: inst.pos, zona: accion.zona, casilla: accion.casilla });
       return { ok: true, eventos: ev };
@@ -1357,6 +1366,9 @@ function jugarInterno(g, asiento, accion) {
       if (j.sinBatallaHasta !== undefined && g.turno <= j.sinBatallaHasta) return mal("tu_fase_de_batalla_fue_anulada");
       if (atacante.soloDefensa) return mal("esta_carta_solo_puede_defender");
       if (atacante.ataco) return mal("ya_ataco");
+      const desdeAtras = lugarA.zona === "defensa" && carta(g, atacante).tipo === "unidad";
+      if (desdeAtras && Array.isArray(accion.agrupar) && accion.agrupar.length) return mal("desde_la_zona_defensiva_no_se_agrupa");
+      if (desdeAtras && accion.jugador !== undefined) return mal("desde_la_zona_defensiva_no_se_ataca_directo");
 
       // Agrupar: otras cartas tuyas con Agrupar se suman al ataque
       const grupo = [];
@@ -1386,6 +1398,7 @@ function jugarInterno(g, asiento, accion) {
         if (!lugarD) return mal("objetivo_no_esta");
         rival = lugarD.jug;
         if (rival.equipo === j.equipo) return mal("no_puedes_atacar_a_tu_equipo");
+        if (desdeAtras && lugarD.zona !== "batalla") return mal("desde_la_zona_defensiva_solo_se_ataca_a_la_zona_de_batalla");
         // Las estructuras solo se atacan cuando el rival ya no tiene unidades (salvo Demoledor)
         // Las estructuras solo se atacan cuando el rival ya no tiene unidades en su zona de batalla (salvo Demoledor)
         if (carta(g, lugarD.inst).tipo === "estructura" && !demoledor && unidadesEnBatalla(g, rival).length > 0) return mal("primero_derrota_sus_unidades");
@@ -1460,9 +1473,9 @@ function vistaCarta(g, inst, asiento) {
   if (asiento !== undefined) {
     const ag = agrupaCon(g, g.jugadores[asiento], inst);
     if (ag.length) extra.agrupa_con = ag;
-    if (nucleo && carta(g, inst).movil !== false && !inst.ataco) {
+    if (nucleo && carta(g, inst).movil !== false && !inst.ataco && inst.movioTurno !== g.turno) {
       const l = buscarEnCampo(g, inst.uid), mia = g.jugadores[asiento], esE = (c) => carta(g, c).tipo === "estructura";
-      if (l) extra.cambia_con = ["batalla", "defensa"].flatMap((z) => mia[z].filter((c) => c && c !== inst && carta(g, c).movil !== false && !c.ataco && !(esE(inst) && z !== "defensa") && !(esE(c) && l.zona !== "defensa")).map((c) => c.uid));
+      if (l) extra.cambia_con = ["batalla", "defensa"].flatMap((z) => mia[z].filter((c) => c && c !== inst && carta(g, c).movil !== false && !c.ataco && c.movioTurno !== g.turno && !(esE(inst) && z !== "defensa") && !(esE(c) && l.zona !== "defensa")).map((c) => c.uid));
     }
   }
   if (nucleo && defEf.equipable) extra.equipa_a = portadores(g, asiento, inst.carta, defEf.equipable.objetivo, [inst]);

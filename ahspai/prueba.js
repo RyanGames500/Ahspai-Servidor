@@ -1078,6 +1078,35 @@ prueba("si tumban la Pirca antes de su efecto no se pierde ninguna unidad", () =
   while (g.pendiente && k++ < 5) ok(M.jugar(g, 0, g.pendiente.tipo === "opcion" ? { tipo: "elegir", opcion: 0 } : { tipo: "elegir", uids: [u.uid] }), "elige");
   igual(g.jugadores[0].batalla[0], u, "la unidad sigue en el campo");
 });
+prueba("una carta se mueve de casilla 1 vez por turno; cambiar ATK/DEF no cuenta", () => {
+  const g = real(); vaciar(g); const j = g.jugadores[0];
+  const a = poner(g, 0, "ENC-01", "defensa", 0, "atk"), b = poner(g, 0, "ENC-01", "batalla", 0, "atk"), c = poner(g, 0, "ENC-01", "batalla", 1, "atk");
+  const mv = (x, zona, casilla) => M.jugar(g, 0, { tipo: "cambiar", uid: x.uid, zona, casilla });
+  ok(M.jugar(g, 0, { tipo: "cambiar", uid: a.uid, pos: "def" }), "a DEF"); ok(M.jugar(g, 0, { tipo: "cambiar", uid: a.uid, pos: "atk" }), "a ATK");
+  ok(mv(a, "batalla", 2), "se mueve"); igual(mv(a, "defensa", 1).error, "esa_carta_ya_se_movio_este_turno", "2da vez no");
+  ok(M.jugar(g, 0, { tipo: "cambiar", uid: a.uid, pos: "def" }), "la posición sí");
+  ok(mv(b, "batalla", 1), "b y c se intercambian"); igual(j.batalla[0] === c && j.batalla[1] === b, true, "cambiadas");
+  igual(mv(c, "batalla", 4).error, "esa_carta_ya_se_movio_este_turno", "c también gastó"); igual(!!M.vistaPara(g, 0).jugadores[0].batalla[0].cambia_con, false, "la vista ya no lo ofrece");
+  g.turno++; ok(mv(a, "defensa", 1), "otro turno sí");
+});
+prueba("desde la zona defensiva: no agrupa, no ataca directo y solo pega a la zona de batalla", () => {
+  const g = real(); vaciar(g);
+  const a = poner(g, 0, "ENC-01", "defensa", 0, "atk"), b = poner(g, 0, "ENC-01", "batalla", 0, "atk"), d = poner(g, 0, "GL-16", "defensa", 1, "atk"), e = poner(g, 0, "AHA-17", "defensa", 2, "atk");
+  const r1 = poner(g, 1, "ENC-01", "batalla", 0, "atk"), r2 = poner(g, 1, "ENC-01", "defensa", 0, "def"); irYa(g);
+  igual(M.vistaPara(g, 0).jugadores[0].defensa[0].agrupa_con, undefined, "no ofrece agrupar");
+  igual(M.jugar(g, 0, { tipo: "atacar", uid: a.uid, objetivo: r1.uid, agrupar: [b.uid] }).error, "desde_la_zona_defensiva_no_se_agrupa", "agrupar");
+  igual(M.jugar(g, 0, { tipo: "atacar", uid: a.uid, objetivo: r2.uid }).error, "desde_la_zona_defensiva_solo_se_ataca_a_la_zona_de_batalla", "a la defensiva");
+  igual(M.jugar(g, 0, { tipo: "atacar", uid: d.uid, jugador: 1 }).error, "desde_la_zona_defensiva_no_se_ataca_directo", "Demoledor directo");
+  ok(M.jugar(g, 0, { tipo: "atacar", uid: a.uid, objetivo: r1.uid }), "a la de batalla sí");
+  g.jugadores[1].batalla.fill(null); g.jugadores[1].defensa.fill(null);
+  igual(M.jugar(g, 0, { tipo: "atacar", uid: d.uid, jugador: 1 }).error, "desde_la_zona_defensiva_no_se_ataca_directo", "directo no"); ok(M.jugar(g, 0, { tipo: "atacar", uid: e.uid, jugador: 1 }), "una estructura sí");
+});
+prueba("una unidad inmóvil solo va a la zona de batalla", () => {
+  const g = real(); vaciar(g); ricos(g); const s = darMano(g, 0, "GL-07"); g.jugadores[0].mausoleo.push({ uid: g.sigUid++, carta: Object.keys(g.cartas).find((k) => g.cartas[k].alineamiento === "espiritista" && g.cartas[k].tipo === "unidad"), dueno: 0 });
+  const baja = (zona) => M.jugar(g, 0, { tipo: "bajar", uid: s.uid, desde: "mano", zona, casilla: 0, pos: "atk" });
+  igual(baja("defensa").error, "unidad_inmovil_solo_en_la_zona_de_batalla", "defensiva no"); ok(baja("batalla"), "batalla sí");
+  igual(M.jugar(g, 0, { tipo: "cambiar", uid: s.uid, zona: "batalla", casilla: 2 }).error, "carta_inmovil", "no se mueve");
+});
 prueba("San Jorge: queda solo LUZ y al irse recupera su elemento", () => {
   const g = real(); vaciar(g);
   const id = Object.keys(g.cartas).find((k) => g.cartas[k].tipo === "unidad" && g.cartas[k].especie === "humano" && (g.cartas[k].elemento || []).includes("fuego") && !(g.cartas[k].elemento || []).includes("oscuridad"));
