@@ -316,7 +316,11 @@ module.exports = {
         return r;
       }
       const usuario = sesiones.get(p.id);
+      if (name === "cuenta_ranking") return await CUENTAS.verRanking(usuario);
       if (!usuario) throw new Error("no_has_entrado");
+      if (name === "cuenta_rankings") return await CUENTAS.rankingsCreador(usuario);
+      if (name === "cuenta_ranking_guardar") return await CUENTAS.guardarRanking(usuario, data);
+      if (name === "cuenta_ranking_borrar") return await CUENTAS.borrarRanking(usuario, data?.id);
       if (name === "cuenta_perfil") return await CUENTAS.verPerfil(usuario);
       // Contador Ashpai: códigos de regalo y torneos
       if (name === "cuenta_canjear") {

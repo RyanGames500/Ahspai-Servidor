@@ -46,6 +46,7 @@ const LOGROS = [
 
 let pool = null;      // conexión a Neon
 let memoria = null;   // si no hay base de datos: Map usuario -> fila
+let memRank = null;
 let memCodigos = null; // si no hay base de datos: Map codigo -> fila
 let listo = null;     // promesa de inicio
 
@@ -76,6 +77,7 @@ function iniciar() {
       console.log("[Ahspai] Sin base de datos (DATABASE_URL vacía): las cuentas se guardan solo en memoria.");
       memoria = new Map();
       memCodigos = new Map(codigosBase().map((f) => [f.codigo, f]));
+      memRank = new Map(rankingsBase().map((f) => [f.id, f]));
       return;
     }
     const { Pool } = require("pg");
@@ -106,6 +108,15 @@ function iniciar() {
     await pool.query("ALTER TABLE ahspai_codigos ADD COLUMN IF NOT EXISTS activo BOOLEAN NOT NULL DEFAULT true");
     await pool.query("ALTER TABLE ahspai_codigos ADD COLUMN IF NOT EXISTS vence TIMESTAMPTZ");
     for (const f of codigosBase()) await pool.query("INSERT INTO ahspai_codigos (codigo, premio, usos_max, nota, por) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (codigo) DO NOTHING", [f.codigo, JSON.stringify(f.premio), f.usos_max, f.nota, f.por]);
+    await pool.query(`CREATE TABLE IF NOT EXISTS ahspai_rankings (
+      id TEXT PRIMARY KEY,
+      titulo TEXT NOT NULL,
+      filas JSONB NOT NULL DEFAULT '[]',
+      ver INTEGER NOT NULL DEFAULT 0,
+      borrado BOOLEAN NOT NULL DEFAULT false,
+      creado TIMESTAMPTZ NOT NULL DEFAULT now()
+    )`);
+    for (const f of rankingsBase()) await pool.query("INSERT INTO ahspai_rankings (id, titulo, filas, creado) VALUES ($1,$2,$3,$4) ON CONFLICT (id) DO NOTHING", [f.id, f.titulo, JSON.stringify(f.filas), f.creado]);
     console.log("[Ahspai] Base de datos Neon lista.");
   })().catch((e) => {
     console.log("[Ahspai] No se pudo conectar a la base de datos:", e.message);
@@ -606,6 +617,74 @@ async function prenderCodigo(usuario, codigo, activo) {
   else { const r = await pool.query("UPDATE ahspai_codigos SET activo = $2 WHERE codigo = $1", [codigo, !!activo]); if (r.rowCount !== 1) throw new Error("codigo_no_existe"); }
   return { codigo, activo: !!activo };
 }
+function rankingsBase() {
+  const lista = (t) => t.split(",").map((x) => { const [n, p] = x.split(":"); return { n, p: p === "" ? null : Number(p), u: "" }; });
+  return [
+    { id: "2026", titulo: "TODO 2026", creado: "2026-12-26T18:00:00.000Z", filas: lista("Hippo:62,Exquil:31,Ramiro:29,King David:27,Scarlett:26,Kike:24,Leo:22,Yuji:21,Hassan:,Lila:17,Uriel:10,Pixzero:8,Flor:6,Vick:5,Lautaro:4,Tibau:3,Julieta:2,Emanuel:1") },
+    { id: "2026-jul-sep", titulo: "JUL - SEP", creado: "2026-09-30T18:00:00.000Z", filas: lista("Hippo:19,Exquil:16,Kike:7,Lila:5,Ramiro:5,King David:5,Uriel:4,Scarlett:3,Yuji:3,Lautaro:2,Pixzero:2") },
+  ].map((f) => ({ ...f, ver: 0, borrado: false }));
+}
+async function leerRankings() {
+  await iniciar();
+  if (memRank) return [...memRank.values()].filter((f) => !f.borrado).sort((a, b) => (a.creado < b.creado ? 1 : -1)).map(copia);
+  return (await pool.query("SELECT id, titulo, filas, ver FROM ahspai_rankings WHERE NOT borrado ORDER BY creado DESC LIMIT 60")).rows;
+}
+async function verRanking(usuario) {
+  const r = await leerRankings();
+  return { rankings: r.map((x) => ({ id: x.id, t: x.titulo, f: x.filas.map((f) => ({ n: f.n, p: f.p === null ? -1 : f.p, yo: !!usuario && f.u === usuario })) })) };
+}
+async function rankingsCreador(usuario) {
+  if (!puedeCodigos(usuario)) throw new Error("solo_el_creador");
+  return { rankings: (await leerRankings()).map(({ id, titulo, filas, ver }) => ({ id, titulo, filas, ver })) };
+}
+async function guardarRanking(usuario, r) {
+  if (!puedeCodigos(usuario)) throw new Error("solo_el_creador");
+  await iniciar();
+  r = r || {};
+  const titulo = String(r.titulo || "").trim().slice(0, 20);
+  if (!titulo) throw new Error("ponle_un_nombre_al_ranking");
+  if (!Array.isArray(r.filas) || r.filas.length > 200) throw new Error("maximo_200_jugadores");
+  const filas = [], nombres = new Set(), cuentas = new Set();
+  for (const f of r.filas) {
+    const n = String(f?.n || "").trim().slice(0, 20), u = String(f?.u || "").trim().toLowerCase();
+    if (!n) continue;
+    if (nombres.has(n.toLowerCase())) throw new Error(n + "_esta_repetido");
+    nombres.add(n.toLowerCase());
+    if (u) {
+      if (cuentas.has(u)) throw new Error("la_cuenta_" + u + "_esta_repetida");
+      if (!(await leer(u))) throw new Error("no_existe_la_cuenta_" + u);
+      cuentas.add(u);
+    }
+    const p = f.p === null || f.p === undefined || f.p === "" ? null : Math.floor(Number(f.p));
+    if (p !== null && !(p >= 0 && p <= 99999)) throw new Error("puntos_invalidos_en_" + n);
+    filas.push({ n, p, u });
+  }
+  let antes = Infinity;
+  const orden = filas.map((f) => { antes = f.p === null ? antes : f.p; return { f, k: antes }; }).sort((a, b) => (a.k === b.k ? 0 : b.k - a.k)).map((x) => x.f);
+  if (!r.id) {
+    const id = "r" + crypto.randomBytes(6).toString("hex");
+    if (memRank) memRank.set(id, { id, titulo, filas: orden, ver: 0, borrado: false, creado: new Date().toISOString() });
+    else await pool.query("INSERT INTO ahspai_rankings (id, titulo, filas) VALUES ($1,$2,$3)", [id, titulo, JSON.stringify(orden)]);
+    return { id };
+  }
+  const id = String(r.id), ver = Number(r.ver) || 0;
+  if (memRank) {
+    const f = memRank.get(id);
+    if (!f || f.borrado || f.ver !== ver) throw new Error("ranking_cambiado");
+    Object.assign(f, { titulo, filas: orden, ver: ver + 1 });
+  } else {
+    const q = await pool.query("UPDATE ahspai_rankings SET titulo = $3, filas = $4, ver = ver + 1 WHERE id = $1 AND ver = $2 AND NOT borrado", [id, ver, titulo, JSON.stringify(orden)]);
+    if (q.rowCount !== 1) throw new Error("ranking_cambiado");
+  }
+  return { id };
+}
+async function borrarRanking(usuario, id) {
+  if (!puedeCodigos(usuario)) throw new Error("solo_el_creador");
+  await iniciar();
+  if (memRank) { const f = memRank.get(String(id)); if (f) f.borrado = true; }
+  else await pool.query("UPDATE ahspai_rankings SET borrado = true WHERE id = $1", [String(id)]);
+  return { id };
+}
 function revisarPremio(p) {
   p = p || {};
   const out = {};
@@ -785,7 +864,8 @@ const responder = (...a) => reintentar(() => _responder(...a));
 const quitarAmigo = (...a) => reintentar(() => _quitarAmigo(...a));
 
 module.exports = {
+  verRanking, rankingsCreador, guardarRanking, borrarRanking,
   crearCodigos, verCodigos, canjearCodigo, guardarCodigo, listaCodigos, prenderCodigo, puedeCodigos, torneoCampeon, esAdmin,
   verMazos, guardarMazo, borrarMazo, activarMazo, mazoInicial, revisarMazo, elegirMazo, coleccionRegalo,
   comprarSobre, cambiarFoto, perfilPublico,
-  solicitar, responder, quitarAmigo, listaAmigos, sonAmigos, SOBRE, iniciar, crear, entrar, conToken, salir, verPerfil, verColeccion, premiar, coleccionInicial, PREMIO, _usarMemoria: () => { memoria = new Map(); memCodigos = new Map(codigosBase().map((f) => [f.codigo, f])); listo = Promise.resolve(); } };
+  solicitar, responder, quitarAmigo, listaAmigos, sonAmigos, SOBRE, iniciar, crear, entrar, conToken, salir, verPerfil, verColeccion, premiar, coleccionInicial, PREMIO, _usarMemoria: () => { memoria = new Map(); memRank = new Map(rankingsBase().map((f) => [f.id, f])); memCodigos = new Map(codigosBase().map((f) => [f.codigo, f])); listo = Promise.resolve(); } };
