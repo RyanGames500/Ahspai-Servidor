@@ -47,6 +47,8 @@ const LOGROS = [
 let pool = null;      // conexión a Neon
 let memoria = null;   // si no hay base de datos: Map usuario -> fila
 let memRank = null;
+let memTorneos = null;
+let memAjustes = null;
 let memCodigos = null; // si no hay base de datos: Map codigo -> fila
 let listo = null;     // promesa de inicio
 
@@ -78,6 +80,8 @@ function iniciar() {
       memoria = new Map();
       memCodigos = new Map(codigosBase().map((f) => [f.codigo, f]));
       memRank = new Map(rankingsBase().map((f) => [f.id, f]));
+      memTorneos = new Map();
+      memAjustes = new Map();
       return;
     }
     const { Pool } = require("pg");
@@ -116,6 +120,17 @@ function iniciar() {
       borrado BOOLEAN NOT NULL DEFAULT false,
       creado TIMESTAMPTZ NOT NULL DEFAULT now()
     )`);
+    await pool.query(`CREATE TABLE IF NOT EXISTS ahspai_torneos (
+      id TEXT PRIMARY KEY,
+      nombre TEXT NOT NULL,
+      formato TEXT NOT NULL,
+      por TEXT NOT NULL,
+      jugadores JSONB NOT NULL,
+      estado TEXT NOT NULL DEFAULT 'espera',
+      sumado JSONB NOT NULL DEFAULT '[]',
+      creado TIMESTAMPTZ NOT NULL DEFAULT now()
+    )`);
+    await pool.query("CREATE TABLE IF NOT EXISTS ahspai_ajustes (id TEXT PRIMARY KEY, datos JSONB NOT NULL)");
     for (const f of rankingsBase()) await pool.query("INSERT INTO ahspai_rankings (id, titulo, filas, creado) VALUES ($1,$2,$3,$4) ON CONFLICT (id) DO NOTHING", [f.id, f.titulo, JSON.stringify(f.filas), f.creado]);
     console.log("[Ahspai] Base de datos Neon lista.");
   })().catch((e) => {
@@ -620,6 +635,8 @@ async function prenderCodigo(usuario, codigo, activo) {
 function rankingsBase() {
   const lista = (t) => t.split(",").map((x) => { const [n, p] = x.split(":"); return { n, p: p === "" ? null : Number(p), u: "" }; });
   return [
+    { ...periodo("2027-01-01T12:00:00Z")[0], filas: [] },
+    { ...periodo("2027-01-01T12:00:00Z")[1], filas: [] },
     { id: "2026", titulo: "TODO 2026", creado: "2026-12-26T18:00:00.000Z", filas: lista("Hippo:62,Exquil:31,Ramiro:29,King David:27,Scarlett:26,Kike:24,Leo:22,Yuji:21,Hassan:,Lila:17,Uriel:10,Pixzero:8,Flor:6,Vick:5,Lautaro:4,Tibau:3,Julieta:2,Emanuel:1") },
     { id: "2026-jul-sep", titulo: "JUL - SEP", creado: "2026-09-30T18:00:00.000Z", filas: lista("Hippo:19,Exquil:16,Kike:7,Lila:5,Ramiro:5,King David:5,Uriel:4,Scarlett:3,Yuji:3,Lautaro:2,Pixzero:2") },
   ].map((f) => ({ ...f, ver: 0, borrado: false }));
@@ -631,11 +648,11 @@ async function leerRankings() {
 }
 async function verRanking(usuario) {
   const r = await leerRankings();
-  return { rankings: r.map((x) => ({ id: x.id, t: x.titulo, f: x.filas.map((f) => ({ n: f.n, p: f.p === null ? -1 : f.p, yo: !!usuario && f.u === usuario })) })) };
+  return { puntos: await leerPuntos(), rankings: r.map((x) => ({ id: x.id, t: x.titulo, f: x.filas.map((f) => ({ n: f.n, p: f.p === null ? -1 : f.p, yo: !!usuario && f.u === usuario })) })) };
 }
 async function rankingsCreador(usuario) {
   if (!puedeCodigos(usuario)) throw new Error("solo_el_creador");
-  return { rankings: (await leerRankings()).map(({ id, titulo, filas, ver }) => ({ id, titulo, filas, ver })) };
+  return { puntos: await leerPuntos(), torneos: await leerTorneos(), rankings: (await leerRankings()).map(({ id, titulo, filas, ver }) => ({ id, titulo, filas, ver })) };
 }
 async function guardarRanking(usuario, r) {
   if (!puedeCodigos(usuario)) throw new Error("solo_el_creador");
@@ -659,8 +676,7 @@ async function guardarRanking(usuario, r) {
     if (p !== null && !(p >= 0 && p <= 99999)) throw new Error("puntos_invalidos_en_" + n);
     filas.push({ n, p, u });
   }
-  let antes = Infinity;
-  const orden = filas.map((f) => { antes = f.p === null ? antes : f.p; return { f, k: antes }; }).sort((a, b) => (a.k === b.k ? 0 : b.k - a.k)).map((x) => x.f);
+  const orden = ordenarFilas(filas);
   if (!r.id) {
     const id = "r" + crypto.randomBytes(6).toString("hex");
     if (memRank) memRank.set(id, { id, titulo, filas: orden, ver: 0, borrado: false, creado: new Date().toISOString() });
@@ -677,6 +693,141 @@ async function guardarRanking(usuario, r) {
     if (q.rowCount !== 1) throw new Error("ranking_cambiado");
   }
   return { id };
+}
+function ordenarFilas(filas) {
+  let antes = Infinity;
+  return filas.map((f) => { antes = f.p === null ? antes : f.p; return { f, k: antes }; }).sort((a, b) => (a.k === b.k ? 0 : b.k - a.k)).map((x) => x.f);
+}
+const PUNTOS = { p1: 4, p2: 3, p3: 2, ganar: 1, participar: 1 };
+async function leerPuntos() {
+  await iniciar();
+  const d = memAjustes ? memAjustes.get("puntos") : (await pool.query("SELECT datos FROM ahspai_ajustes WHERE id = 'puntos'")).rows[0]?.datos;
+  return { ...PUNTOS, ...(d || {}) };
+}
+async function guardarPuntos(usuario, p) {
+  if (!puedeCodigos(usuario)) throw new Error("solo_el_creador");
+  await iniciar();
+  const d = {};
+  for (const k of Object.keys(PUNTOS)) { const v = Number(p?.[k]); if (!Number.isInteger(v) || v < 0 || v > 1000) throw new Error("puntos_invalidos"); d[k] = v; }
+  if (memAjustes) memAjustes.set("puntos", d);
+  else await pool.query("INSERT INTO ahspai_ajustes (id, datos) VALUES ('puntos', $1) ON CONFLICT (id) DO UPDATE SET datos = $1", [JSON.stringify(d)]);
+  return d;
+}
+const INICIO_PUNTOS = Date.parse("2027-01-01T06:00:00Z");
+function periodo(fecha) {
+  const d = new Date(Math.max(new Date(fecha).getTime(), INICIO_PUNTOS) - 6 * 3600000), y = d.getUTCFullYear(), q = Math.floor(d.getUTCMonth() / 3);
+  return [
+    { id: String(y), titulo: "TODO " + y, creado: y + "-12-31T23:00:00.000Z" },
+    { id: y + "-t" + (q + 1), titulo: ["ENE - MAR", "ABR - JUN", "JUL - SEP", "OCT - DIC"][q] + " " + y, creado: y + "-" + String(q * 3 + 1).padStart(2, "0") + "-01T06:00:00.000Z" },
+  ];
+}
+const puntosDe = (j, p) => (j.puesto === 1 ? p.p1 : j.puesto === 2 ? p.p2 : j.puesto === 3 ? p.p3 : 0) + j.g * p.ganar + p.participar;
+async function leerTorneos() {
+  await iniciar();
+  const f = ({ id, nombre, formato, por, jugadores, estado, creado }) => ({ id, nombre, formato, por, jugadores, estado, creado });
+  if (memTorneos) return [...memTorneos.values()].reverse().map(copia).map(f).slice(0, 40);
+  return (await pool.query("SELECT id, nombre, formato, por, jugadores, estado, creado FROM ahspai_torneos ORDER BY (estado = 'espera') DESC, creado DESC LIMIT 40")).rows.map(f);
+}
+async function enviarTorneo(usuario, t) {
+  await iniciar();
+  t = t || {};
+  const clave = String(t.clave || "").replace(/[^a-z0-9]/gi, "").slice(0, 24);
+  if (clave.length < 6) throw new Error("torneo_invalido");
+  const lista = Array.isArray(t.jugadores) ? t.jugadores : [], n = lista.length;
+  if (n < 4) throw new Error("torneo_muy_chico");
+  if (n > 32) throw new Error("torneo_invalido");
+  const jugadores = [], nombres = new Set(), cuentas = new Set();
+  let ganadas = 0;
+  for (const j of lista) {
+    const nombre = String(j?.n || "").trim().slice(0, 20), u = String(j?.u || "").trim().toLowerCase(), g = Number(j?.g), puesto = Number(j?.puesto);
+    if (!nombre || nombres.has(nombre.toLowerCase()) || (u && cuentas.has(u))) throw new Error("torneo_invalido");
+    if (!Number.isInteger(g) || g < 0 || g > n - 1 || ![0, 1, 2, 3].includes(puesto)) throw new Error("torneo_invalido");
+    if (u && !(await leer(u))) throw new Error("no_existe_la_cuenta_" + u);
+    nombres.add(nombre.toLowerCase());
+    if (u) cuentas.add(u);
+    ganadas += g;
+    jugadores.push({ n: nombre, u, g, puesto });
+  }
+  if (ganadas > (n * (n - 1)) / 2 || !jugadores.some((j) => j.puesto === 1)) throw new Error("torneo_invalido");
+  const id = usuario + "." + clave, nombre = String(t.nombre || "Torneo").trim().slice(0, 30) || "Torneo", formato = t.formato === "liga" ? "liga" : "elim";
+  if (memTorneos) {
+    const f = memTorneos.get(id);
+    if (f && f.estado !== "espera") throw new Error("torneo_ya_revisado");
+    if (!f && [...memTorneos.values()].filter((x) => x.por === usuario && x.estado === "espera").length >= 10) throw new Error("tienes_muchos_torneos_en_espera");
+    memTorneos.set(id, { id, nombre, formato, por: usuario, jugadores, estado: "espera", sumado: [], creado: f ? f.creado : new Date().toISOString() });
+    return { id };
+  }
+  const q = await pool.query("SELECT count(*)::int AS c FROM ahspai_torneos WHERE por = $1 AND estado = 'espera' AND id <> $2", [usuario, id]);
+  if (q.rows[0].c >= 10) throw new Error("tienes_muchos_torneos_en_espera");
+  const r = await pool.query("INSERT INTO ahspai_torneos (id, nombre, formato, por, jugadores) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (id) DO UPDATE SET nombre = $2, formato = $3, jugadores = $5 WHERE ahspai_torneos.estado = 'espera'", [id, nombre, formato, usuario, JSON.stringify(jugadores)]);
+  if (r.rowCount !== 1) throw new Error("torneo_ya_revisado");
+  return { id };
+}
+const igualNombre = (t) => t.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+function buscarFila(filas, j) {
+  const porCuenta = j.u ? filas.find((f) => f.u === j.u) : null;
+  return porCuenta || filas.find((f) => igualNombre(f.n) === igualNombre(j.n) && (!j.u || !f.u));
+}
+function sumarFila(filas, j, puntos) {
+  let f = buscarFila(filas, j), nuevo = false;
+  if (!f) {
+    let n = j.n;
+    for (let i = 2; filas.some((x) => igualNombre(x.n) === igualNombre(n)); i++) n = j.n.slice(0, 17) + " " + i;
+    f = { n, p: 0, u: j.u };
+    filas.push(f);
+    nuevo = true;
+  }
+  f.p = (f.p || 0) + puntos;
+  if (j.u && !f.u) f.u = j.u;
+  return { n: f.n, u: f.u, p: puntos, nuevo };
+}
+let filaRank = Promise.resolve();
+function enFila(fn) { const r = filaRank.then(fn, fn); filaRank = r.catch(() => {}); return r; }
+function revisarTorneo(usuario, id, accion) {
+  if (!puedeCodigos(usuario)) return Promise.reject(new Error("solo_el_creador"));
+  if (!["aprobar", "rechazar", "deshacer"].includes(accion)) return Promise.reject(new Error("accion_invalida"));
+  return enFila(async () => {
+    const puntos = await leerPuntos();
+    const c = memTorneos ? null : await pool.connect();
+    try {
+      if (c) await c.query("BEGIN");
+      const t = c ? (await c.query("SELECT * FROM ahspai_torneos WHERE id = $1 FOR UPDATE", [id])).rows[0] : copia(memTorneos.get(id));
+      if (!t) throw new Error("no_existe_ese_torneo");
+      if (accion === "deshacer" ? t.estado === "espera" : t.estado !== "espera") throw new Error("torneo_ya_revisado");
+      const tocar = async (base, fn) => {
+        let r = c ? (await c.query("SELECT * FROM ahspai_rankings WHERE id = $1 FOR UPDATE", [base.id])).rows[0] : copia(memRank.get(base.id));
+        if (!r || r.borrado) {
+          if (accion === "deshacer") return;
+          if (c) await c.query("INSERT INTO ahspai_rankings (id, titulo, creado) VALUES ($1,$2,$3) ON CONFLICT (id) DO UPDATE SET borrado = false, filas = '[]', titulo = $2", [base.id, base.titulo, base.creado]);
+          r = { ver: 0, ...(r || {}), ...base, filas: [], borrado: false };
+        }
+        fn(r.filas);
+        const filas = ordenarFilas(r.filas);
+        if (c) await c.query("UPDATE ahspai_rankings SET filas = $2, ver = ver + 1 WHERE id = $1", [base.id, JSON.stringify(filas)]);
+        else memRank.set(base.id, { ...r, filas, ver: r.ver + 1 });
+      };
+      let sumado = [];
+      if (accion === "aprobar") {
+        for (const base of periodo(t.creado)) await tocar(base, (filas) => { for (const j of t.jugadores) { const p = puntosDe(j, puntos); if (p > 0) sumado.push({ r: base.id, ...sumarFila(filas, j, p) }); } });
+      } else if (accion === "deshacer") {
+        for (const r of new Set((t.sumado || []).map((s) => s.r))) await tocar({ id: r }, (filas) => {
+          for (const s of t.sumado.filter((x) => x.r === r)) {
+            const f = buscarFila(filas, s);
+            if (!f) continue;
+            f.p = Math.max(0, (f.p || 0) - s.p);
+            if (f.p === 0) filas.splice(filas.indexOf(f), 1);
+          }
+        });
+      }
+      const estado = accion === "aprobar" ? "aprobado" : accion === "rechazar" ? "rechazado" : "espera";
+      if (c) { await c.query("UPDATE ahspai_torneos SET estado = $2, sumado = $3 WHERE id = $1", [id, estado, JSON.stringify(sumado)]); await c.query("COMMIT"); }
+      else memTorneos.set(id, { ...t, estado, sumado });
+      return { id, estado };
+    } catch (e) {
+      if (c) await c.query("ROLLBACK").catch(() => {});
+      throw e;
+    } finally { if (c) c.release(); }
+  });
 }
 async function borrarRanking(usuario, id) {
   if (!puedeCodigos(usuario)) throw new Error("solo_el_creador");
@@ -864,8 +1015,8 @@ const responder = (...a) => reintentar(() => _responder(...a));
 const quitarAmigo = (...a) => reintentar(() => _quitarAmigo(...a));
 
 module.exports = {
-  verRanking, rankingsCreador, guardarRanking, borrarRanking,
+  enviarTorneo, revisarTorneo, guardarPuntos, verRanking, rankingsCreador, guardarRanking, borrarRanking,
   crearCodigos, verCodigos, canjearCodigo, guardarCodigo, listaCodigos, prenderCodigo, puedeCodigos, torneoCampeon, esAdmin,
   verMazos, guardarMazo, borrarMazo, activarMazo, mazoInicial, revisarMazo, elegirMazo, coleccionRegalo,
   comprarSobre, cambiarFoto, perfilPublico,
-  solicitar, responder, quitarAmigo, listaAmigos, sonAmigos, SOBRE, iniciar, crear, entrar, conToken, salir, verPerfil, verColeccion, premiar, coleccionInicial, PREMIO, _usarMemoria: () => { memoria = new Map(); memRank = new Map(rankingsBase().map((f) => [f.id, f])); memCodigos = new Map(codigosBase().map((f) => [f.codigo, f])); listo = Promise.resolve(); } };
+  solicitar, responder, quitarAmigo, listaAmigos, sonAmigos, SOBRE, iniciar, crear, entrar, conToken, salir, verPerfil, verColeccion, premiar, coleccionInicial, PREMIO, _usarMemoria: () => { memoria = new Map(); memRank = new Map(rankingsBase().map((f) => [f.id, f])); memTorneos = new Map(); memAjustes = new Map(); memCodigos = new Map(codigosBase().map((f) => [f.codigo, f])); listo = Promise.resolve(); } };

@@ -320,6 +320,9 @@ module.exports = {
       if (!usuario) throw new Error("no_has_entrado");
       if (name === "cuenta_rankings") return await CUENTAS.rankingsCreador(usuario);
       if (name === "cuenta_ranking_guardar") return await CUENTAS.guardarRanking(usuario, data);
+      if (name === "cuenta_torneo_enviar") return await CUENTAS.enviarTorneo(usuario, data);
+      if (name === "cuenta_torneo_revisar") return await CUENTAS.revisarTorneo(usuario, String(data?.id || ""), data?.accion);
+      if (name === "cuenta_puntos_guardar") return await CUENTAS.guardarPuntos(usuario, data);
       if (name === "cuenta_ranking_borrar") return await CUENTAS.borrarRanking(usuario, data?.id);
       if (name === "cuenta_perfil") return await CUENTAS.verPerfil(usuario);
       // Contador Ashpai: códigos de regalo y torneos
