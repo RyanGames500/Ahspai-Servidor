@@ -1049,6 +1049,35 @@ prueba("cadena de reacciones: una por movimiento y se resuelve de la última a l
   const orden = []; while (g.pendiente) { orden.push(g.cola[0].fuente); ok(M.jugar(g, g.pendiente.jugador, { tipo: "elegir", opcion: 0 }), "elige"); }
   igual(orden.join(), c.map((x) => x.uid).reverse().join(), "de la última a la primera");
 });
+prueba("al buscar en el mazo se revuelve, y robar o hacer mulligan no lo revuelve", () => {
+  const orden = (j, m = "principal") => j[m].map((x) => x.uid);
+  const g = real(); vaciar(g); ricos(g); const j = g.jugadores[0];
+  const c = darMano(g, 0, "AHA-17"), antes = orden(j), rec = orden(j, "recursos").join(), rival = orden(g.jugadores[1]).join();
+  ok(M.jugar(g, 0, { tipo: "bajar", uid: c.uid, desde: "mano", zona: "defensa", casilla: 0, pos: "def" }), "Mita");
+  const u = g.pendiente.opciones.slice(0, 2).map((o) => o.uid); ok(M.jugar(g, 0, { tipo: "elegir", uids: u }), "elige");
+  const despues = orden(j), sin = antes.filter((x) => !u.includes(x));
+  igual(j.mano.filter((x) => u.includes(x.uid)).length, 2, "las 2 a la mano");
+  igual([...despues].sort().join(), [...sin].sort().join(), "están todas"); igual(despues.join() !== sin.join(), true, "cambió el orden");
+  igual(orden(j, "recursos").join(), rec, "Recursos igual"); igual(orden(g.jugadores[1]).join(), rival, "el del rival igual");
+  const m = darMano(g, 0, "AHA-27"), b = orden(j); ok(M.jugar(g, 0, { tipo: "mulligan", uid: m.uid, robar_de: "principal" }), "mulligan");
+  igual(orden(j).join(), [...b.slice(1), m.uid].join(), "la devuelta queda al fondo");
+});
+prueba("Arcángel Uriel: después de revolver, la carta elegida queda arriba", () => {
+  const g = real(); vaciar(g); ricos(g); const j = g.jugadores[0], id = "ENC-37", c = darMano(g, 0, id);
+  g.equipos[0].recursos = { alimento: 20, capital: 20, creencia: 20 };
+  const x = M.jugar(g, 0, { tipo: "bajar", uid: c.uid, desde: "mano", zona: "batalla", casilla: 0, pos: "atk" }); ok(x, "baja");
+  if (!g.pendiente) return; ok(M.jugar(g, 0, { tipo: "elegir", opcion: 1 }), "opción 2");
+  const p = g.pendiente.opciones[5].uid; ok(M.jugar(g, 0, { tipo: "elegir", uids: [p] }), "principal"); const r = g.pendiente.opciones[1].uid; ok(M.jugar(g, 0, { tipo: "elegir", uids: [r] }), "recursos");
+  igual(j.principal[0].uid, p, "arriba del Principal"); igual(j.recursos[0].uid, r, "arriba de Recursos");
+});
+prueba("si tumban la Pirca antes de su efecto no se pierde ninguna unidad", () => {
+  const g = real(); vaciar(g); ricos(g);
+  const u = poner(g, 0, "AHA-28", "batalla", 0, "atk"), c = darMano(g, 0, "AHA-18");
+  ok(M.jugar(g, 0, { tipo: "bajar", uid: c.uid, desde: "mano", zona: "defensa", casilla: 0, pos: "def" }), "Pirca");
+  H.mover(g, c, "mausoleo", null, []); let k = 0;
+  while (g.pendiente && k++ < 5) ok(M.jugar(g, 0, g.pendiente.tipo === "opcion" ? { tipo: "elegir", opcion: 0 } : { tipo: "elegir", uids: [u.uid] }), "elige");
+  igual(g.jugadores[0].batalla[0], u, "la unidad sigue en el campo");
+});
 prueba("San Jorge: queda solo LUZ y al irse recupera su elemento", () => {
   const g = real(); vaciar(g);
   const id = Object.keys(g.cartas).find((k) => g.cartas[k].tipo === "unidad" && g.cartas[k].especie === "humano" && (g.cartas[k].elemento || []).includes("fuego") && !(g.cartas[k].elemento || []).includes("oscuridad"));

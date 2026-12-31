@@ -865,6 +865,7 @@ function responderPendiente(g, asiento, accion, ev) {
     const insts = uids.map((u) => ubicar(g, u)).filter(Boolean).map((l) => l.inst);
     g.pendiente = null;
     g.cola[0].vars[p.guardar] = insts;
+    for (const x of g.jugadores) for (const m of ["principal", "recursos"]) if (p.opciones.some((o) => o.jugador === x.asiento && o.zona === m)) barajar(x[m]);
     ev.push({ tipo: "elegido", jugador: asiento, carta: p.carta, cantidad: insts.length });
   }
   return { ok: true, eventos: ev };

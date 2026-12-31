@@ -151,7 +151,7 @@ module.exports = function (M) {
     "AHA-18": { // Pirca
       alBajar: (g, ctx, inst) => [elegir(Y("campo"), { tipo: "unidad", si: (gg, u) => u !== inst }, { max: 3, titulo: "Puedes acuartelar hasta 3 unidades en Pirca" }),
         ...eligeBono(inst),
-        cadaSel((gg, u, ev, yo) => { const l = M.ubicar(gg, u.uid); if (!l || (inst.acuartelados || []).length >= 3) return; l.quitar(); u.bonoCuartel = inst.bonoNuevo; u.acuarteloTurno = gg.turno; if (!inst.acuartelados) inst.acuartelados = []; inst.acuartelados.push(u); ev.push({ tipo: "acuartelada", jugador: yo.asiento, uid: u.uid, carta: u.carta, estructura: inst.uid, desde: "campo", bono: inst.bonoNuevo }); })],
+        cadaSel((gg, u, ev, yo) => { const l = M.ubicar(gg, u.uid), e = M.ubicar(gg, inst.uid); if (!l || !e || !["batalla", "defensa"].includes(e.zona) || (inst.acuartelados || []).length >= 3) return; l.quitar(); u.bonoCuartel = inst.bonoNuevo; u.acuarteloTurno = gg.turno; if (!inst.acuartelados) inst.acuartelados = []; inst.acuartelados.push(u); ev.push({ tipo: "acuartelada", jugador: yo.asiento, uid: u.uid, carta: u.carta, estructura: inst.uid, desde: "campo", bono: inst.bonoNuevo }); })],
       alDesacuartelar: (g, u) => { if (!u.bonoPirca) { u.bonoPirca = true; M.modificar(u, 1, 1, "siempre", "Pirca"); } },
     },
     "AHA-33": { alActivar: [ganar({ alimento: 3, capital: 3 }), elegir(Y("principal"), { tipo: "suceso", elemento: "luz" }, { min: 1, titulo: "Busca un Suceso de LUZ" }), mover("mano")] }, // Primera Estrella
