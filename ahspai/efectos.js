@@ -218,7 +218,7 @@ module.exports = function (M) {
       alActivar: [fn((g, ctx, ev, yo) => { for (const c of [...yo.batalla, ...yo.defensa]) if (c && c.ataco && M.ataqueDe(g, c) <= 5) { c.ataco = false; c.sinAgrupar = g.turno; M.modificar(c, 1, 0, "hasta_atacar", "Refuerzo"); ev.push({ tipo: "puede_atacar_otra_vez", uid: c.uid }); } })],
     },
     "ENC-33": { // San Jorge: +1 DEF a humanas de LUZ (todas las humanas que no sean OSCURIDAD cuentan como LUZ)
-      transforma: (c) => (c.especie === "humano" && !(c.elemento || []).includes("oscuridad") && !(c.elemento || []).includes("luz") ? { elemento: [...(c.elemento || []), "luz"] } : null),
+      transforma: (c) => (c.especie === "humano" && !(c.elemento || []).includes("oscuridad") ? { elemento: ["luz"] } : null),
       aura: (g, f, jf, o) => (es(g, o, { ...HUM, noElemento: "oscuridad" }) ? { defensa: 1 } : null),
     },
     "ENC-040": { // Santa Cruz Divina

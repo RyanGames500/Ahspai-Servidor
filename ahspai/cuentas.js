@@ -250,6 +250,10 @@ function mazoParaJugar(d) {
   return { principal: [...m.principal], sobrenatural: [...m.sobrenatural], recursos: [...m.recursos] };
 }
 
+// Etiquetas especiales: las pone solo el servidor, según la cuenta (usuario en minúsculas)
+const ETIQUETAS = { pixzero_x: "CREADOR", pixzero_z: "CREADOR" };
+const etiquetaDe = (usuario) => (Object.hasOwn(ETIQUETAS, usuario) ? ETIQUETAS[usuario] : "");
+
 // Lo que el juego necesita mostrar de la cuenta
 function perfil(f) {
   const d = f.datos;
@@ -274,6 +278,7 @@ function perfil(f) {
     elegir_mazo: !!d.elegir_mazo,
     torneos_ganados: d.torneos_ganados || 0,
     es_admin: esAdmin(f.usuario),
+    etiqueta: etiquetaDe(f.usuario),
   };
 }
 
@@ -466,7 +471,7 @@ async function _cambiarFoto(usuario, carta) {
 async function perfilPublico(usuario) {
   const f = await cargar(String(usuario || "").toLowerCase());
   const p = perfil(f);
-  return { usuario: p.usuario, nombre: p.nombre, foto: p.foto, stats: p.stats, logros: p.logros, creado: p.creado, amigos: p.amigos };
+  return { usuario: p.usuario, nombre: p.nombre, foto: p.foto, stats: p.stats, logros: p.logros, creado: p.creado, amigos: p.amigos, etiqueta: p.etiqueta };
 }
 
 // ---------- Amigos ----------
@@ -512,7 +517,7 @@ async function _quitarAmigo(usuario, otro) {
 // Lista con nombre y foto de cada uno (el estado "en línea" lo pone scripts.js)
 async function listaAmigos(usuario) {
   const yo = await cargar(usuario);
-  const datosDe = async (u) => { const f = await leer(u); return f ? { usuario: f.usuario, nombre: f.nombre, foto: f.datos.foto } : null; };
+  const datosDe = async (u) => { const f = await leer(u); return f ? { usuario: f.usuario, nombre: f.nombre, foto: f.datos.foto, etiqueta: etiquetaDe(f.usuario) } : null; };
   const amigos = (await Promise.all((yo.datos.amigos || []).map(datosDe))).filter(Boolean);
   const solicitudes = (await Promise.all((yo.datos.solicitudes || []).map(datosDe))).filter(Boolean);
   return { amigos, solicitudes };

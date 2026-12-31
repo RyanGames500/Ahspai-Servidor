@@ -1003,21 +1003,60 @@ prueba("Curandero Chamán: tú decides si se sacrifica", () => {
   igual(g.pendiente.jugador, 1, "pregunta al dueño"); ok(M.jugar(g, 1, { tipo: "elegir", opcion: 1 }), "no");
   igual(g.jugadores[1].batalla[0], null, "cae la humana"); igual(g.jugadores[1].batalla[1], c, "el Curandero sigue");
 });
-prueba("el defensor puede responder hasta 3 veces por ataque", () => {
+prueba("las reacciones no tienen límite al defender", () => {
   const g = real(); vaciar(g); ricos(g); ricos(g, 1);
   const a = poner(g, 0, "GL-16", "batalla", 0, "atk"), v = poner(g, 1, "AHA-05", "batalla", 0, "atk");
-  const cs = [0, 1, 2, 3].map(() => darMano(g, 1, "AHA-27")); irYa(g);
+  const cs = [0, 1, 2, 3, 4].map(() => darMano(g, 1, "AHA-27")); irYa(g);
   ok(M.jugar(g, 0, { tipo: "atacar", uid: a.uid, objetivo: v.uid }), "ataca");
-  for (let i = 0; i < 3; i++) { igual(M.vistaPara(g, 1).respuestas_quedan, 3 - i, "quedan"); ok(M.jugar(g, 1, { tipo: "responder", uid: cs[i].uid }), "coca " + i); ok(M.jugar(g, 1, { tipo: "elegir", opcion: 1 }), "atk"); }
-  igual(g.ataque, null, "a la tercera se resuelve"); igual(g.jugadores[1].mano.length, 1, "la cuarta no se pudo");
+  for (const c of cs) { g.equipos[1].recursos = { alimento: 9, capital: 9, creencia: 9 }; ok(M.jugar(g, 1, { tipo: "responder", uid: c.uid }), "coca"); ok(M.jugar(g, 1, { tipo: "elegir", opcion: 1 }), "atk"); }
+  igual(g.jugadores[1].mano.length, 0, "jugó las 5"); igual(g.ataque, null, "se resuelve");
 });
-prueba("ataque agrupado: caben 2 emboscadas y cada una frena a un atacante", () => {
+prueba("ataque agrupado: 1 emboscada por atacante y todo le pega a la primera", () => {
   const g = real(); vaciar(g); ricos(g, 1);
-  const a = poner(g, 0, "ENC-01", "batalla", 0, "atk"), b = poner(g, 0, "ENC-02", "batalla", 1, "atk"), v = poner(g, 1, "ENC-01", "batalla", 0, "atk");
+  const t = [0, 1, 2].map((k) => poner(g, 0, "ENC-01", "batalla", k, "atk")), v = poner(g, 1, "ENC-01", "batalla", 0, "atk");
+  const e = [0, 1, 2, 3].map(() => darMano(g, 1, "ENC-06")); irYa(g);
+  ok(M.jugar(g, 0, { tipo: "atacar", uid: t[0].uid, objetivo: v.uid, agrupar: [t[1].uid, t[2].uid] }), "ataca");
+  let r; for (let k = 0; k < 3; k++) { g.equipos[1].recursos = { alimento: 9, capital: 9, creencia: 9 }; r = M.jugar(g, 1, { tipo: "responder", uid: e[k].uid }); ok(r, "emboscada " + k); }
+  const c = r.eventos.filter((x) => x.tipo === "combate");
+  igual(c.length, 1, "un solo combate"); igual(JSON.stringify(c[0]).includes(String(e[0].uid)), true, "contra la primera emboscada");
+  igual(g.jugadores[1].mano.length, 1, "la cuarta no cabe"); igual(g.jugadores[1].batalla[0], v, "el objetivo se salva"); igual(g.ataque, null, "se resolvió");
+});
+prueba("se puede emboscar en cada ataque del turno, sin tope por turno", () => {
+  const g = real(); vaciar(g); ricos(g, 1);
+  const t = [0, 1, 2].map((k) => poner(g, 0, "ENC-01", "batalla", k, "atk")), v = poner(g, 1, "ENC-01", "batalla", 0, "atk");
   const e = [0, 1, 2].map(() => darMano(g, 1, "ENC-06")); irYa(g);
-  ok(M.jugar(g, 0, { tipo: "atacar", uid: a.uid, objetivo: v.uid, agrupar: [b.uid] }), "ataca");
-  ok(M.jugar(g, 1, { tipo: "responder", uid: e[0].uid }), "1"); const r = M.jugar(g, 1, { tipo: "responder", uid: e[1].uid }); ok(r, "2");
-  igual(r.eventos.filter((x) => x.tipo === "combate").length, 2, "dos combates"); igual(g.jugadores[0].batalla.filter(Boolean).length, 0, "caen los dos"); igual(g.jugadores[1].batalla[0], v, "el objetivo se salva");
+  for (let k = 0; k < 3; k++) { g.equipos[1].recursos = { alimento: 9, capital: 9, creencia: 9 }; ok(M.jugar(g, 0, { tipo: "atacar", uid: t[k].uid, objetivo: v.uid }), "ataca " + k); ok(M.jugar(g, 1, { tipo: "responder", uid: e[k].uid }), "embosca " + k); }
+  igual(g.jugadores[1].batalla[0], v, "el objetivo sigue");
+});
+prueba("un objeto con Emboscar no gasta la emboscada", () => {
+  const g = real(); vaciar(g); ricos(g, 1);
+  const a = poner(g, 0, "GL-16", "batalla", 0, "atk"), v = poner(g, 1, "ENC-01", "batalla", 0, "atk");
+  const p = darMano(g, 1, "ENC-25"), e = darMano(g, 1, "ENC-06"); irYa(g);
+  ok(M.jugar(g, 0, { tipo: "atacar", uid: a.uid, objetivo: v.uid }), "ataca");
+  ok(M.jugar(g, 1, { tipo: "responder", uid: p.uid }), "Peto"); ok(M.jugar(g, 1, { tipo: "elegir", uids: [v.uid] }), "equipa");
+  ok(M.jugar(g, 1, { tipo: "responder", uid: e.uid }), "todavía puede emboscar");
+});
+prueba("cadena de reacciones: una por movimiento y se resuelve de la última a la primera", () => {
+  const g = real(); vaciar(g);
+  const c = [0, 1, 0, 1, 0].map((a) => darMano(g, a, "AHA-27"));
+  const paga = () => { for (const q of [0, 1]) g.equipos[q].recursos = { alimento: 9, capital: 9, creencia: 9 }; };
+  paga(); ok(M.jugar(g, 0, { tipo: "activar", uid: c[0].uid }), "1");
+  for (let k = 1; k < 5; k++) {
+    paga(); igual(g.ventana.jugadores.join(), String(k % 2), "le toca al otro");
+    igual(M.jugar(g, (k + 1) % 2, { tipo: "responder" }).ok, false, "el que acaba de jugar espera");
+    ok(M.jugar(g, k % 2, { tipo: "responder", uid: c[k].uid }), "reacción " + k);
+  }
+  const orden = []; while (g.pendiente) { orden.push(g.cola[0].fuente); ok(M.jugar(g, g.pendiente.jugador, { tipo: "elegir", opcion: 0 }), "elige"); }
+  igual(orden.join(), c.map((x) => x.uid).reverse().join(), "de la última a la primera");
+});
+prueba("San Jorge: queda solo LUZ y al irse recupera su elemento", () => {
+  const g = real(); vaciar(g);
+  const id = Object.keys(g.cartas).find((k) => g.cartas[k].tipo === "unidad" && g.cartas[k].especie === "humano" && (g.cartas[k].elemento || []).includes("fuego") && !(g.cartas[k].elemento || []).includes("oscuridad"));
+  const p = poner(g, 0, id, "batalla", 0, "atk");
+  const es = (x) => M._candidatos(g, { jugador: 0, carta: "AHA-05", fuente: 0, vars: {} }, [{ j: "yo", zona: "campo" }], { elemento: x }).some((q) => q.inst === p);
+  igual(es("fuego") && !es("luz"), true, "antes FUEGO"); const s = poner(g, 0, "ENC-33", "batalla", 1, "atk");
+  igual(es("luz") && !es("fuego"), true, "con San Jorge solo LUZ"); H.mover(g, s, "mausoleo", null, []);
+  igual(es("fuego") && !es("luz"), true, "vuelve a FUEGO");
 });
 prueba("en un ataque normal solo cabe 1 emboscada", () => {
   const g = real(); vaciar(g); ricos(g, 1);

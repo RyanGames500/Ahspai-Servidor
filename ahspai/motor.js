@@ -22,9 +22,6 @@ const REGLAS = {
   mulligansPorTurno: 3,
   retiradasPorTurno: 3,
   desdeReservaPorTurno: 3,
-  respuestasDelAtacante: 3,
-  respuestasDelDefensor: 3,
-  emboscadasPorTurno: 2,
   limiteTurnos: 0,
   recursosIniciales: { alimento: 4, capital: 4, creencia: 4 },
   casillas: { batalla: 5, defensa: 3, permanentes: 2 },
@@ -476,15 +473,6 @@ function resolverAtaque(g, ev) {
   if (a.anulado) return; // Santo Grial
   const enPie = (a.emboscadas || []).filter((u) => buscarEnCampo(g, u));
   if (enPie.length) {
-    const atacan = [a.atacante, ...(a.grupo || [])].filter((u) => buscarEnCampo(g, u));
-    if (enPie.length > 1 && atacan.length > 1) {
-      g.ataque = { ...a, atacante: atacan[0], grupo: undefined, objetivo: enPie[0], emboscadas: undefined };
-      resolverAtaque(g, ev);
-      if (g.fase === "terminada") return;
-      g.ataque = { ...a, atacante: atacan[1], grupo: atacan.slice(2), objetivo: enPie[1], emboscadas: undefined };
-      resolverAtaque(g, ev);
-      return;
-    }
     a.objetivo = enPie[0];
   }
   const lugarA = buscarEnCampo(g, a.atacante);
@@ -745,7 +733,7 @@ function ejecutar(g, ev) {
   // Si un ataque estaba esperando que terminara una respuesta, se resuelve ahora
   if (!g.cola.length && !g.pendiente && g.ataque && g.ataque.respondido && g.fase !== "terminada") {
     const a = g.ataque;
-    if (!a.anulado && (a.usadas || 0) < REGLAS.respuestasDelDefensor && buscarEnCampo(g, a.atacante)) {
+    if (!a.anulado && buscarEnCampo(g, a.atacante)) {
       a.respondido = false;
       if (puedeResponder(g, a.defensores.map((x) => g.jugadores[x]))) { ev.push({ tipo: "esperando_respuesta", defensores: a.defensores }); return; }
       a.respondido = true;
@@ -782,9 +770,7 @@ function abrirVentana(g, por, uid, ronda, ev) {
   if (!l) return;
   const jugadores = rivales(g, g.jugadores[por]).filter((x) => jugablesReaccion(g, x).length).map((x) => x.asiento);
   if (!jugadores.length) return;
-  const usadas = ronda && g.ataque ? g.ataque.contestadas || 0 : 0;
-  if (ronda && usadas >= REGLAS.respuestasDelAtacante) return;
-  g.ventana = { por, uid, carta: l.inst.carta, jugadores, ronda, usadas };
+  g.ventana = { por, uid, carta: l.inst.carta, jugadores, ronda };
   ev.push({ tipo: "esperando_reaccion", por, carta: l.inst.carta, jugadores });
 }
 function responderVentana(g, j, accion, ev) {
@@ -805,12 +791,8 @@ function responderVentana(g, j, accion, ev) {
   ponerEnJuego(g, j, inst, l, accion, "reaccion", ev);
   g._responde = null;
   g.cola = [...g.cola, ...enEspera];
-  v.usadas++;
-  if (v.ronda && g.ataque) g.ataque.contestadas = v.usadas;
-  if (v.ronda === 0) {
-    g.ventana = null;
-    abrirVentana(g, j.asiento, inst.uid, 1, ev);
-  } else if (v.usadas >= REGLAS.respuestasDelAtacante || !jugablesReaccion(g, j).length) g.ventana = null;
+  g.ventana = null;
+  abrirVentana(g, j.asiento, inst.uid, v.ronda + 1, ev);
   return { ok: true, eventos: ev };
 }
 function ponerEnJuego(g, j, inst, l, accion, como, ev) {
@@ -823,7 +805,6 @@ function ponerEnJuego(g, j, inst, l, accion, como, ev) {
     delete g.ataque.directo;
     g.ataque.emboscadas = [...(g.ataque.emboscadas || []), inst.uid];
     if (g.ataque.emboscadas.length === 1) g.ataque.objetivo = inst.uid;
-    j.emboscadas = { turno: g.turno, n: emboscadasDe(g, j) + 1 };
     ev.push({ tipo: "emboscada", jugador: j.asiento, uid: inst.uid, atacante: g.ataque.atacante });
   }
   if (c.genera) { const rec = g.equipos[j.equipo].recursos; for (const x of RECURSOS) rec[x] += c.genera[x] || 0; }
@@ -909,10 +890,8 @@ function equiparA(g, obj, objetivo, ev, mods) {
 }
 
 // ---- ¿Qué cartas de la mano puede jugar este jugador como respuesta a un ataque? ----
-function emboscadasDe(g, j) { return j.emboscadas && j.emboscadas.turno === g.turno ? j.emboscadas.n : 0; }
-function cabeEmboscada(g, j) {
-  const enEste = (g.ataque.emboscadas || []).length;
-  return enEste < Math.min(REGLAS.emboscadasPorTurno, 1 + (g.ataque.grupo || []).length) && emboscadasDe(g, j) < REGLAS.emboscadasPorTurno;
+function cabeEmboscada(g) {
+  return (g.ataque.emboscadas || []).length < 1 + (g.ataque.grupo || []).length;
 }
 function jugablesDefensa(g, j) {
   if (!g.ataque || g.ataque.respondido || !g.ataque.defensores.includes(j.asiento) || g.pendiente) return [];
@@ -924,12 +903,13 @@ function jugablesDefensa(g, j) {
     if (!extraOk(g, j, c)) continue;
     if (puedePagar(g, j, costoDe(g, c))) continue;
     if (k.tipo === "unidad" && casillaLibre(j, "batalla") < 0 && casillaLibre(j, "defensa") < 0) continue;
-    if (k.tipo === "unidad" && embosca && !cabeEmboscada(g, j)) continue;
-    out.push({ uid: c.uid, como: embosca ? "emboscar" : "reaccion" });
+    const cabe = k.tipo !== "unidad" || cabeEmboscada(g);
+    if (!reacciona && !cabe) continue;
+    out.push({ uid: c.uid, como: embosca && cabe ? "emboscar" : "reaccion" });
   }
   return out;
 }
-// ---- Responder a un ataque con una carta (solo 1 por ataque) ----
+// ---- Responder a un ataque con una carta (sin límite de cartas por ataque) ----
 function responderAtaque(g, j, accion, ev) {
   const ok = jugablesDefensa(g, j).find((x) => x.uid === Number(accion.uid));
   if (!ok) return mal("esa_carta_no_se_puede_jugar_ahora");
@@ -937,7 +917,6 @@ function responderAtaque(g, j, accion, ev) {
   const inst = l.inst;
   pagar(g, j, costoDe(g, inst));
   g.ataque.respondido = true;
-  g.ataque.usadas = (g.ataque.usadas || 0) + 1;
   ponerEnJuego(g, j, inst, l, accion, ok.como, ev);
   abrirVentana(g, j.asiento, inst.uid, 1, ev);
   return { ok: true, eventos: ev };
@@ -1525,9 +1504,9 @@ function vistaPara(g, asiento) {
       : { jugador: g.pendiente.jugador, tipo: g.pendiente.tipo, titulo: g.pendiente.titulo, carta: g.pendiente.carta },
     // Cartas que puedo jugar como respuesta al ataque (Emboscar / Reacción)
     jugables_defensa: !g.jugadores[asiento] ? [] : g.ventana ? (g.ventana.jugadores.includes(asiento) ? jugablesReaccion(g, g.jugadores[asiento]) : []) : jugablesDefensa(g, g.jugadores[asiento]),
-    ventana: g.ventana ? { por: g.ventana.por, uid: g.ventana.uid, carta: g.ventana.carta, jugadores: g.ventana.jugadores, ronda: g.ventana.ronda, quedan: g.ventana.ronda ? REGLAS.respuestasDelAtacante - g.ventana.usadas : 1 } : null,
+    ventana: g.ventana ? { por: g.ventana.por, uid: g.ventana.uid, carta: g.ventana.carta, jugadores: g.ventana.jugadores, ronda: g.ventana.ronda, quedan: -1 } : null,
     limite_turnos: g.limiteTurnos || 0,
-    respuestas_quedan: g.ataque ? REGLAS.respuestasDelDefensor - (g.ataque.usadas || 0) : 0,
+    respuestas_quedan: -1,
     del_mausoleo: g.jugadores[asiento] && g.actual === asiento && ["nucleo1", "nucleo2"].includes(g.etapa) ? g.jugadores[asiento].mausoleo.filter((c) => { const d = (EF.cartas[c.carta] || {}).enMausoleo; return d && d.puede(g, g.jugadores[asiento], c); }).map((c) => ({ uid: c.uid, carta: c.carta })) : [],
     anula_agrupar: g.jugadores.some((x) => cartasEnTablero(x).some((c) => (EF.cartas[c.carta] || {}).anulaAgrupar)),
     jugadores: g.jugadores.map((j) => {

@@ -37,6 +37,7 @@ function ahspaiEnviarCatalogo(api, pid) {
 }
 const conPantallas = new Set();
 const sesiones = new Map();  // idJugador -> usuario con el que entró
+const quienes = new Map();   // idJugador -> { nombre, etiqueta } para mostrar en la partida
 const mazosSesion = new Map(); // idJugador -> mazo activo listo para jugar (o nada = mazo de prueba)
 // ¿Está en línea / jugando este usuario?
 function pidsDe(usuario) { const out = []; for (const [pid, u] of sesiones) if (u === usuario) out.push(pid); return out; }
@@ -108,9 +109,9 @@ function ahspaiEnviarEstado(api, sala, eventos) {
 }
 
 // Manda el inicio: primero quién eres, luego las cartas en pedacitos chicos (el celular no recibe bien mensajes grandes)
-function ahspaiEnviarInicio(api, pid, asiento, modo) {
+function ahspaiEnviarInicio(api, pid, asiento, modo, jugadores) {
   const claves = Object.keys(CARTAS);
-  api.sendTo(pid, "ahspai_inicio", { asiento, modo, total: claves.length });
+  api.sendTo(pid, "ahspai_inicio", { asiento, modo, total: claves.length, jugadores: jugadores || [] });
   for (let i = 0; i < claves.length; i += 6) {
     const parte = {};
     for (const k of claves.slice(i, i + 6)) parte[k] = { ...CARTAS[k], rareza: RAREZAS[k] || "comun" }; // la rareza decide si brilla (holográfica)
@@ -129,9 +130,10 @@ function ahspaiEmpezar(api, sala, modo, puntos) {
     CARTAS
   );
   const asientos = new Map(jugadores.map((p, i) => [p.id, i]));
-  partidas.set(sala, { g, asientos, modo });
+  const quien = jugadores.map((p) => quienes.get(p.id) || { nombre: "", etiqueta: "" });
+  partidas.set(sala, { g, asientos, modo, quien });
   api.log(`[Ahspai] Partida ${modo} en "${sala}": ${jugadores.map((p) => p.id).join(", ")}`);
-  for (const [pid, asiento] of asientos) ahspaiEnviarInicio(api, pid, asiento, modo);
+  for (const [pid, asiento] of asientos) ahspaiEnviarInicio(api, pid, asiento, modo, quien);
   ahspaiEnviarEstado(api, sala, []);
   return null;
 }
@@ -188,7 +190,7 @@ function ahspaiVolver(api, pid, usuario) {
     pt.asientos.set(pid, a.asiento);
     pt.g.jugadores[a.asiento].pantallas = conPantallas.has(pid);
     api.moveToRoom(pid, sala, TAM[pt.modo] || 0);
-    ahspaiEnviarInicio(api, pid, a.asiento, pt.modo);
+    ahspaiEnviarInicio(api, pid, a.asiento, pt.modo, pt.quien);
     api.sendTo(pid, "ahspai_estado", { vista: motor.vistaPara(pt.g, a.asiento), eventos: [] });
     for (const otro of pt.asientos.keys()) if (otro !== pid) api.sendTo(otro, "ahspai_volvio", { asiento: a.asiento });
     return true;
@@ -213,6 +215,7 @@ module.exports = {
 
   onDisconnect(api, p) {
     sesiones.delete(p.id);
+    quienes.delete(p.id);
     conPantallas.delete(p.id);
     mazosSesion.delete(p.id);
     intentos.delete(p.id);
@@ -239,7 +242,7 @@ module.exports = {
         const pt = partidas.get(p.roomId);
         const asiento = pt && pt.asientos.get(p.id);
         if (asiento === undefined) return;
-        ahspaiEnviarInicio(api, p.id, asiento, pt.modo);
+        ahspaiEnviarInicio(api, p.id, asiento, pt.modo, pt.quien);
         api.sendTo(p.id, "ahspai_estado", { vista: motor.vistaPara(pt.g, asiento), eventos: [] });
         return;
       }
@@ -271,6 +274,7 @@ module.exports = {
           ? await CUENTAS.crear(data?.usuario, data?.clave)
           : await CUENTAS.entrar(data?.usuario, data?.clave);
         sesiones.set(p.id, r.perfil.usuario);
+        quienes.set(p.id, { nombre: r.perfil.nombre, etiqueta: r.perfil.etiqueta });
         conMazo(p.id, r);
         ahspaiEnviarCatalogo(api, p.id);
         // El Contador Ashpai no se mete a partidas: solo usa la cuenta
@@ -281,6 +285,7 @@ module.exports = {
         if (demasiadosIntentos(p.id)) throw new Error("espera_un_minuto");
         const r = await CUENTAS.conToken(data?.token);
         sesiones.set(p.id, r.perfil.usuario);
+        quienes.set(p.id, { nombre: r.perfil.nombre, etiqueta: r.perfil.etiqueta });
         conMazo(p.id, r);
         ahspaiEnviarCatalogo(api, p.id);
         // El Contador Ashpai no se mete a partidas: solo usa la cuenta
