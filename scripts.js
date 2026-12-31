@@ -35,6 +35,7 @@ function ahspaiEnviarCatalogo(api, pid) {
     api.sendTo(pid, "ahspai_catalogo", { parte, total: claves.length });
   }
 }
+const conPantallas = new Set();
 const sesiones = new Map();  // idJugador -> usuario con el que entró
 const mazosSesion = new Map(); // idJugador -> mazo activo listo para jugar (o nada = mazo de prueba)
 // ¿Está en línea / jugando este usuario?
@@ -124,7 +125,7 @@ function ahspaiEmpezar(api, sala, modo, puntos) {
   if (!TAM[modo]) return "modo_invalido";
   if (jugadores.length !== TAM[modo]) return `faltan_jugadores_${jugadores.length}_de_${TAM[modo]}`;
   const g = motor.crearPartida(
-    { modo: modo.startsWith("ffa") ? "ffa" : modo, puntos: Number(puntos) || 30, jugadores: jugadores.map((p) => ({ id: p.id, mazo: mazosSesion.get(p.id) || mazoPrueba() })) },
+    { modo: modo.startsWith("ffa") ? "ffa" : modo, puntos: Number(puntos) || 30, jugadores: jugadores.map((p) => ({ id: p.id, mazo: mazosSesion.get(p.id) || mazoPrueba(), pantallas: conPantallas.has(p.id) })) },
     CARTAS
   );
   const asientos = new Map(jugadores.map((p, i) => [p.id, i]));
@@ -185,6 +186,7 @@ function ahspaiVolver(api, pid, usuario) {
     pt.ausentes.delete(usuario);
     if (pt.g.fase === "terminada" || pt.g.jugadores[a.asiento].eliminado) return false;
     pt.asientos.set(pid, a.asiento);
+    pt.g.jugadores[a.asiento].pantallas = conPantallas.has(pid);
     api.moveToRoom(pid, sala, TAM[pt.modo] || 0);
     ahspaiEnviarInicio(api, pid, a.asiento, pt.modo);
     api.sendTo(pid, "ahspai_estado", { vista: motor.vistaPara(pt.g, a.asiento), eventos: [] });
@@ -211,6 +213,7 @@ module.exports = {
 
   onDisconnect(api, p) {
     sesiones.delete(p.id);
+    conPantallas.delete(p.id);
     mazosSesion.delete(p.id);
     intentos.delete(p.id);
   },
@@ -218,6 +221,13 @@ module.exports = {
   // orb_send_server("evento", {datos})  (sin respuesta)
   onEvent(api, p, name, data) {
     if (p.gameId === AHSPAI) {
+      if (name === "ahspai_pantallas") {
+        conPantallas.add(p.id);
+        const pt = partidas.get(p.roomId);
+        const asiento = pt && pt.asientos.get(p.id);
+        if (asiento !== undefined) pt.g.jugadores[asiento].pantallas = true;
+        return;
+      }
       if (name === "ahspai_empezar") {
         if (api.hostOf(AHSPAI, p.roomId) !== p.id) return api.sendTo(p.id, "ahspai_error", { error: "solo_el_host_puede_empezar" });
         const error = ahspaiEmpezar(api, p.roomId, String(data?.modo || ""), data?.puntos);

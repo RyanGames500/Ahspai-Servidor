@@ -343,12 +343,12 @@ prueba("Demoledor: ataca estructuras aunque haya unidades, y directo si no hay e
   ok(M.jugar(g, 0, { tipo: "atacar", uid: d.uid, objetivo: muro.uid }), "estructura");
   ok(M.jugar(g, 0, { tipo: "atacar", uid: d2.uid, jugador: 1 }), "directo con unidades pero sin estructuras");
 });
-prueba("cambiar ATK/DEF solo una vez por turno", () => {
+prueba("cambiar ATK/DEF sin límite por turno", () => {
   const g = nueva("1v1", 2);
   const a = poner(g, 0, "P01", "batalla", 0, "atk");
   ok(M.jugar(g, 0, { tipo: "robar" }), "robar");
   ok(M.jugar(g, 0, { tipo: "cambiar", uid: a.uid, pos: "def" }), "1er cambio");
-  igual(M.jugar(g, 0, { tipo: "cambiar", uid: a.uid, pos: "atk" }).error, "ya_cambio_de_posicion_este_turno", "2do cambio");
+  ok(M.jugar(g, 0, { tipo: "cambiar", uid: a.uid, pos: "atk" }), "2do cambio");
   ok(M.jugar(g, 0, { tipo: "cambiar", uid: a.uid, zona: "batalla", casilla: 3 }), "moverla de casilla sí se puede");
 });
 prueba("descartar solo si tienes más de 10", () => {
@@ -470,16 +470,12 @@ prueba("acuartelar desde el campo y no la pueden atacar", () => {
   igual(v.jugadores[0].defensa[1].cuartel.unidades[0].uid, sol.uid, "se ve en la vista");
   igual(v.jugadores[0].defensa[1].cuartel.max, 2, "max");
 });
-prueba("acuartelar desde la mano cuenta como bajada y paga costo", () => {
+prueba("acuartelar desde la mano ya no se puede", () => {
   const g = nueva("1v1", 2); enNucleo(g);
   const est = poner(g, 0, "E06", "defensa", 0, "def");
-  const j = g.jugadores[0];
-  const h = { uid: g.sigUid++, carta: "P05", dueno: 0, origen: "principal" }; j.mano.push(h);
-  const antes = g.equipos[j.equipo].recursos.capital;
-  ok(M.jugar(g, 0, { tipo: "acuartelar", uid: h.uid, estructura: est.uid }), "acuartelar");
-  igual(g.equipos[j.equipo].recursos.capital, antes - 2, "pagó");
-  igual(g.cont.bajadas, 1, "cuenta como bajada");
-  igual(j.mano.some((c) => c.uid === h.uid), false, "salió de la mano");
+  const h = { uid: g.sigUid++, carta: "P05", dueno: 0, origen: "principal" }; g.jugadores[0].mano.push(h);
+  igual(M.jugar(g, 0, { tipo: "acuartelar", uid: h.uid, estructura: est.uid }).error, "primero_bajala_al_tablero", "error");
+  igual(g.jugadores[0].mano.includes(h), true, "sigue en la mano");
 });
 prueba("respeta el tipo y el máximo del cuartel", () => {
   const g = nueva("1v1", 2); enNucleo(g);
@@ -634,14 +630,11 @@ prueba("Coca (suceso): opción +2 ATK a humanas y se va al reciclaje", () => {
   igual(H.ataqueDe(g, h), base + 2, "+2");
   igual(g.jugadores[0].reciclaje.includes(c) || g.jugadores[0].mausoleo.includes(c), true, "se descarta");
 });
-prueba("boca abajo en sucesos permanentes y se activa después", () => {
+prueba("ya no se ponen cartas boca abajo", () => {
   const g = real(); ricos(g);
   const c = darMano(g, 0, "AHA-27");
-  ok(M.jugar(g, 0, { tipo: "colocar_boca_abajo", uid: c.uid }), "colocar");
-  igual(g.jugadores[0].permanentes.includes(c), true, "en la zona"); igual(c.bocaAbajo, true, "boca abajo");
-  const v = M.vistaPara(g, 1).jugadores[0].permanentes.find(Boolean);
-  igual(v.carta, undefined, "el rival no la ve"); igual(v.boca_abajo, true, "sabe que hay una boca abajo");
-  ok(M.jugar(g, 0, { tipo: "activar", uid: c.uid }), "activar desde la zona");
+  igual(M.jugar(g, 0, { tipo: "colocar_boca_abajo", uid: c.uid }).ok, false, "rechazada");
+  igual(g.jugadores[0].mano.includes(c), true, "sigue en la mano");
 });
 prueba("equipar objeto (Báculo) a espiritista: +2/+1 y se va con ella al morir", () => {
   const g = real(); ricos(g);
@@ -725,16 +718,17 @@ prueba("Hospitalidad (San Muerte): cura 1 carta, 1 vez por turno", () => {
   H.herir(u);
   igual(M.jugar(g, 0, { tipo: "hospitalidad", uid: s.uid }).error, "ya_se_uso_este_turno", "1 vez");
 });
-prueba("Imparable: los sucesos no la pueden elegir", () => {
+prueba("Imparable: los sucesos simples no la pueden elegir", () => {
   const g = real(); ricos(g);
   const n = poner(g, 1, "ENC-05", "batalla", 0, "atk"); // Nuño, imparable
   const otro = poner(g, 1, "P01", "batalla", 1, "atk");
   const c = darMano(g, 0, "ENC-017"); // cualquier suceso con elegir sirve; probamos el filtro directo
-  const ctx = { jugador: 0, carta: "AHA-30", fuente: 0, vars: {} }; // Golpe Zonda (suceso)
+  const ctx = { jugador: 0, carta: "ENC-017", fuente: 0, vars: {} };
   const H2 = M._h;
   igual(typeof H2.ubicar, "function", "ok");
   const cs = M._candidatos ? M._candidatos(g, ctx, [{ j: "rival", zona: "campo" }], null) : null;
-  if (cs) { igual(cs.some((x) => x.inst === n), false, "Nuño no aparece"); igual(cs.some((x) => x.inst === otro), true, "la otra sí"); }
+  if (cs) { igual(cs.some((x) => x.inst === n), false, "Nuño no aparece"); igual(cs.some((x) => x.inst === otro), true, "la otra sí");
+    igual(M._candidatos(g, { ...ctx, carta: "AHA-30" }, [{ j: "rival", zona: "campo" }], null).some((x) => x.inst === n), true, "un suceso maldito sí la elige"); }
 });
 prueba("mover un objeto equipado a otra carta (Guallcanga)", () => {
   const g = real(); ricos(g);
@@ -818,6 +812,138 @@ prueba("Trato con Mandinga: se paga sacrificando una Humana", () => {
   ok(M.jugar(g, 0, { tipo: "elegir", uids: [sac.uid] }), "sacrifica");
   ok(M.jugar(g, 0, { tipo: "elegir", uids: [v.uid] }), "objetivo");
   igual(g.jugadores[0].mausoleo.includes(sac) && g.jugadores[1].mausoleo.includes(v), true, "los dos al mausoleo");
+});
+console.log("\nReglas del reglamento (diciembre)");
+const vaciar = (g) => { for (const j of g.jugadores) { j.mano = []; j.sobrenatural = []; } };
+prueba("las 37 cartas nuevas usan sus datos buenos", () => {
+  const ci = Object.values(R).find((c) => /^Carlos/.test(c.nombre));
+  igual(ci.defensa + "/" + ci.ataque, "9/3", "Carlos I");
+  igual(R["AHA-35"].inalcanzable, "V", "Mama Cocha"); igual(R["AHA-38"].inalcanzable, "F", "Vichama");
+});
+prueba("una estructura en ATK puede atacar", () => {
+  const g = nueva("1v1", 2);
+  const e = poner(g, 0, "E01", "defensa", 0, "atk"), r = poner(g, 1, "P01", "batalla", 0, "atk");
+  irABatalla(g);
+  ok(M.jugar(g, 0, { tipo: "atacar", uid: e.uid, objetivo: r.uid }), "ataca");
+  const e2 = poner(g, 0, "E01", "defensa", 1, "def");
+  igual(M.jugar(g, 0, { tipo: "atacar", uid: e2.uid, objetivo: r.uid }).ok, false, "en DEF no");
+});
+prueba("no hay ataque directo si queda una unidad en la zona defensiva", () => {
+  const g = nueva("1v1", 2);
+  const a = poner(g, 0, "P05", "batalla", 0, "atk"); poner(g, 1, "P01", "defensa", 0, "def");
+  irABatalla(g);
+  igual(M.jugar(g, 0, { tipo: "atacar", uid: a.uid, jugador: 1 }).error, "primero_derrota_sus_unidades", "error");
+});
+prueba("no se equipan dos cartas iguales y la carta no se gasta", () => {
+  const g = real(); vaciar(g); ricos(g);
+  const u = poner(g, 0, "AHA-28", "batalla", 0, "atk");
+  const id = "ENC-25", a = darMano(g, 0, id), b = darMano(g, 0, id);
+  ok(M.jugar(g, 0, { tipo: "activar", uid: a.uid }), "1ro"); ok(M.jugar(g, 0, { tipo: "elegir", uids: [u.uid] }), "equipa");
+  igual(u.equipos.length, 1, "1 equipada");
+  igual(M.jugar(g, 0, { tipo: "activar", uid: b.uid }).error, "no_hay_a_quien_equipar", "2do");
+  igual(g.jugadores[0].mano.includes(b), true, "sigue en la mano");
+});
+prueba("al ir a la reserva sus objetos van al mausoleo", () => {
+  const g = real(); vaciar(g); ricos(g);
+  const hum = Object.keys(R).find((k) => R[k].especie === "humano" && R[k].clase === "comun" && R[k].movil !== false);
+  const u = poner(g, 0, hum, "batalla", 0, "atk"), a = darMano(g, 0, "ENC-25");
+  ok(M.jugar(g, 0, { tipo: "activar", uid: a.uid }), "activar"); ok(M.jugar(g, 0, { tipo: "elegir", uids: [u.uid] }), "equipa");
+  ok(M.jugar(g, 0, { tipo: "a_reserva", uid: u.uid }), "reserva");
+  igual(u.equipos.length, 0, "sin objetos"); igual(g.jugadores[0].mausoleo.includes(a), true, "mausoleo");
+});
+prueba("Reacción en Núcleo: Ama Sua anula un suceso simple", () => {
+  const g = real(); vaciar(g); ricos(g); ricos(g, 1);
+  const h = poner(g, 0, "AHA-28", "batalla", 0, "atk"), base = H.ataqueDe(g, h);
+  const c = darMano(g, 0, "AHA-27"), am = darMano(g, 1, "AHA-25");
+  ok(M.jugar(g, 0, { tipo: "activar", uid: c.uid }), "Coca");
+  igual(M.vistaPara(g, 1).jugables_defensa[0].uid, am.uid, "el rival la puede jugar");
+  igual(M.vistaPara(g, 0).jugables_defensa.length, 0, "yo no");
+  igual(M.jugar(g, 0, { tipo: "ir_batalla" }).error, "esperando_reaccion", "espera");
+  ok(M.jugar(g, 1, { tipo: "responder", uid: am.uid }), "responde");
+  igual(g.pendiente.jugador, 1, "elige el rival");
+  ok(M.jugar(g, 1, { tipo: "elegir", opcion: 1 }), "anular");
+  igual(g.pendiente, null, "Coca ya no pregunta"); igual(H.ataqueDe(g, h), base, "sin efecto");
+  ok(M.jugar(g, 0, { tipo: "ir_batalla" }), "sigue el turno");
+});
+prueba("si el rival pasa, la carta hace su efecto normal", () => {
+  const g = real(); vaciar(g); ricos(g); ricos(g, 1);
+  const c = darMano(g, 0, "AHA-27"); darMano(g, 1, "AHA-25");
+  ok(M.jugar(g, 0, { tipo: "activar", uid: c.uid }), "Coca");
+  ok(M.jugar(g, 1, { tipo: "responder" }), "pasa");
+  igual(g.ventana, null, "cerrada"); igual(g.pendiente.jugador, 0, "pregunta la Coca");
+});
+prueba("el atacante responde a la reacción y la anula", () => {
+  const g = real(); vaciar(g); ricos(g); ricos(g, 1);
+  const a = poner(g, 0, "AHA-28", "batalla", 0, "atk"), d = poner(g, 1, "AHA-28", "batalla", 0, "atk");
+  const am = darMano(g, 0, "AHA-25"), c = darMano(g, 1, "AHA-27");
+  ok(M.jugar(g, 0, { tipo: "ir_batalla" }), "batalla");
+  ok(M.jugar(g, 0, { tipo: "atacar", uid: a.uid, objetivo: d.uid }), "ataca");
+  ok(M.jugar(g, 1, { tipo: "responder", uid: c.uid }), "Coca de respuesta");
+  igual(g.ventana.jugadores[0], 0, "le toca al atacante");
+  ok(M.jugar(g, 0, { tipo: "responder", uid: am.uid }), "Ama Sua");
+  ok(M.jugar(g, 0, { tipo: "elegir", opcion: 1 }), "anula");
+  igual(g.pendiente, null, "la Coca no pregunta"); igual(g.ataque, null, "el ataque se resolvió");
+});
+prueba("Imparable no se puede anular", () => {
+  const g = real(); vaciar(g); ricos(g); ricos(g, 1);
+  g.cartas["XX"] = { ...g.cartas["AHA-27"], acciones: ["imparable"] };
+  const c = darMano(g, 0, "XX"), am = darMano(g, 1, "AHA-25");
+  ok(M.jugar(g, 0, { tipo: "activar", uid: c.uid }), "activar");
+  ok(M.jugar(g, 1, { tipo: "responder", uid: am.uid }), "responde");
+  const r = M.jugar(g, 1, { tipo: "elegir", opcion: 1 });
+  igual(r.eventos.some((e) => e.tipo === "anulado"), false, "no se anula");
+});
+prueba("Sachayoj cae en lugar de una estructura TIERRA", () => {
+  const g = real(); vaciar(g); ricos(g);
+  const id = Object.keys(R).find((k) => R[k].tipo === "estructura" && (R[k].elemento || []).includes("tierra"));
+  const e = poner(g, 1, id, "defensa", 0, "def"), s = poner(g, 1, "AHA-40", "batalla", 0, "atk");
+  const ev = []; H.derrotar(g, e, ev, 0);
+  ok(M.jugar(g, 0, { tipo: "ir_batalla" }), "dispara la pregunta");
+  igual(g.pendiente.jugador, 1, "pregunta al dueño");
+  ok(M.jugar(g, 1, { tipo: "elegir", opcion: 0 }), "sí");
+  igual(g.jugadores[1].defensa[0], e, "la estructura sigue"); igual(g.jugadores[1].batalla[0], null, "Sachayoj cayó");
+  igual(g.equipos[0].pv, 3, "PV de Sachayoj");
+});
+prueba("Inalcanzable por letra", () => {
+  const g = real();
+  const m = poner(g, 1, "AHA-35", "batalla", 0, "atk");
+  const ve = (el) => { g.cartas["ZZ"] = { nombre: "Z", tipo: "objeto", elemento: [el] }; return M._candidatos(g, { jugador: 0, carta: "ZZ", fuente: 0, vars: {} }, [{ j: "rival", zona: "campo" }], null).some((x) => x.inst === m); };
+  igual(ve("fuego"), true, "fuego sí"); igual(ve("agua"), false, "agua no"); igual(ve("luz"), false, "luz no");
+});
+prueba("Walichu en el tablero anula Agrupar", () => {
+  const g = real(); vaciar(g);
+  const ag = Object.keys(R).find((k) => (R[k].acciones || []).includes("agrupar"));
+  const a = poner(g, 0, ag, "batalla", 0, "atk"), b = poner(g, 0, ag, "batalla", 1, "atk"), w = poner(g, 1, "VP-14", "batalla", 0, "atk");
+  ok(M.jugar(g, 0, { tipo: "ir_batalla" }), "batalla");
+  igual(M.jugar(g, 0, { tipo: "atacar", uid: a.uid, objetivo: w.uid, agrupar: [b.uid] }).error, "agrupar_esta_anulado", "error");
+});
+prueba("un juego sin las pantallas nuevas no se traba", () => {
+  const g = real(); vaciar(g); ricos(g); ricos(g, 1);
+  for (const j of g.jugadores) j.pantallas = false;
+  const c = darMano(g, 0, "AHA-27"); darMano(g, 1, "AHA-25");
+  ok(M.jugar(g, 0, { tipo: "activar", uid: c.uid }), "activar");
+  igual(g.ventana, null, "sin ventana"); igual(g.pendiente, null, "sin pregunta");
+  ok(M.jugar(g, 0, { tipo: "ir_batalla" }), "sigue");
+});
+prueba("si tumban el Círculo del Hain antes de su efecto no se pierde la carta", () => {
+  const g = real(); vaciar(g); ricos(g); ricos(g, 1);
+  const h = darMano(g, 0, "VP-16"); h.origen = "recursos";
+  const s = { uid: g.sigUid++, carta: Object.keys(R).find((k) => R[k].sobrenatural && R[k].clase === "comun"), dueno: 0, origen: "sobrenatural" }; g.jugadores[0].sobrenatural.push(s);
+  darMano(g, 1, "AHA-25");
+  ok(M.jugar(g, 0, { tipo: "bajar", uid: h.uid, desde: "mano", casilla: 0 }), "bajar");
+  g.jugadores[0].defensa[0] = null; g.jugadores[0].mausoleo.push(h);
+  ok(M.jugar(g, 1, { tipo: "responder" }), "pasa");
+  if (g.pendiente) ok(M.jugar(g, 0, { tipo: "elegir", uids: [s.uid] }), "elige");
+  igual(g.jugadores[0].sobrenatural.includes(s), true, "sigue en su mazo");
+});
+prueba("la vista dice qué efectos se pueden usar y a quién mover el objeto", () => {
+  const g = real(); vaciar(g); ricos(g);
+  const k = poner(g, 0, "AHA-05", "batalla", 0, "atk"), a = poner(g, 0, "AHA-28", "batalla", 1, "atk");
+  const p = darMano(g, 0, "ENC-25");
+  ok(M.jugar(g, 0, { tipo: "activar", uid: p.uid }), "activar"); ok(M.jugar(g, 0, { tipo: "elegir", uids: [k.uid] }), "equipa");
+  const v = M.vistaPara(g, 0).jugadores[0].batalla;
+  igual(v[0].efecto, 1, "Kalla puede"); igual(JSON.stringify(v[0].equipos[0].mover_a), JSON.stringify([a.uid]), "a quién");
+  igual(M.vistaPara(g, 1).jugadores[0].batalla[0].efecto, undefined, "al rival no le sale");
 });
 console.log(`\n${pasaron} pasaron, ${fallaron} fallaron\n`);
 process.exit(fallaron ? 1 : 0);

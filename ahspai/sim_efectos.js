@@ -12,7 +12,7 @@ const total = (j) => ["principal", "recursos", "sobrenatural", "mano", "reserva"
   + [...j.batalla, ...j.defensa].filter(Boolean).reduce((n, c) => n + cuenta(c), 0) + j.permanentes.filter(Boolean).length;
 const cuenta = (c) => 1 + [...(c.acuartelados || []), ...(c.equipos || [])].reduce((n, x) => n + cuenta(x), 0);
 const N = Number(process.argv[2] || 300);
-let fin = 0, turnos = 0, errores = {}, efErr = {}, usados = {}, perdidas = 0, atascadas = 0;
+let fin = 0, turnos = 0, errores = {}, efErr = {}, usados = {}, perdidas = 0, atascadas = 0, ventanas = 0, anuladas = 0;
 for (let p = 0; p < N; p++) {
   const g = M.crearPartida({ modo: "1v1", jugadores: REGALO ? [{ id: 1, mazo: REGALO[p % 2] }, { id: 2, mazo: REGALO[(p + 1) % 2] }] : [{ id: 1, mazo: mazoAzar(rnd(ids.length)) }, { id: 2, mazo: mazoAzar(rnd(ids.length)) }] }, C);
   const inicial = g.jugadores.map(total);
@@ -20,9 +20,10 @@ for (let p = 0; p < N; p++) {
   const J = (s, a) => {
     const r = M.jugar(g, s, a);
     if (!r.ok) errores[r.error] = (errores[r.error] || 0) + 1;
-    for (const e of r.eventos) { if (e.tipo === "efecto_error") efErr[e.carta + ": " + e.error] = (efErr[e.carta + ": " + e.error] || 0) + 1; if (e.tipo === "activada" || e.tipo === "bajada" || e.tipo === "efecto_usado") usados[e.carta] = 1; }
+    for (const e of r.eventos) { if (e.tipo === "anulado") anuladas++; if (e.tipo === "efecto_error") efErr[e.carta + ": " + e.error] = (efErr[e.carta + ": " + e.error] || 0) + 1; if (e.tipo === "activada" || e.tipo === "bajada" || e.tipo === "efecto_usado") usados[e.carta] = 1; }
     let k = 0;
-    while (g.pendiente && k++ < 50) {
+    while ((g.ventana || g.pendiente) && k++ < 50) {
+      if (g.ventana) { const q = g.ventana.jugadores[0], jg = M.vistaPara(g, q).jugables_defensa; ventanas++; J(q, jg.length && Math.random() < 0.7 ? { tipo: "responder", uid: uno(jg).uid } : { tipo: "responder" }); continue; }
       const pd = g.pendiente;
       if (pd.tipo === "opcion") J(pd.jugador, { tipo: "elegir", opcion: rnd(pd.opciones.length) });
       else { const n = pd.min + rnd(pd.max - pd.min + 1); const op = [...pd.opciones].sort(() => Math.random() - 0.5).slice(0, n); J(pd.jugador, { tipo: "elegir", uids: op.map((o) => o.uid) }); }
@@ -41,7 +42,7 @@ for (let p = 0; p < N; p++) {
     for (const c of [...j.mano]) if (C[c.carta].tipo === "estructura" && Math.random() < 0.6) J(s, { tipo: "jugar_recurso", uid: c.uid });
     for (const c of [...j.mano]) {
       const t = C[c.carta].tipo;
-      if (t === "suceso" || t === "objeto") { if (Math.random() < 0.5) J(s, { tipo: "activar", uid: c.uid }); else J(s, { tipo: "colocar_boca_abajo", uid: c.uid }); }
+      if (t === "suceso" || t === "objeto") { if (Math.random() < 0.7) J(s, { tipo: "activar", uid: c.uid }); }
     }
     for (const c of [...j.mano, ...j.sobrenatural]) J(s, { tipo: "bajar", uid: c.uid, desde: j.sobrenatural.includes(c) ? "sobrenatural" : "mano", zona: Math.random() < 0.7 ? "batalla" : "defensa", casilla: rnd(5), pos: Math.random() < 0.7 ? "atk" : "def" });
     for (const c of j.permanentes.filter(Boolean)) if (Math.random() < 0.3) J(s, { tipo: "activar", uid: c.uid });
@@ -52,7 +53,7 @@ for (let p = 0; p < N; p++) {
     const ests = mios.filter((c) => c.cuartel !== undefined || C[c.carta].acuartelar);
     if (ests.length && Math.random() < 0.4) J(s, { tipo: "acuartelar", uid: uno(mios).uid, estructura: uno(ests).uid, bono: Math.random() < 0.5 ? "atk" : "def" });
     J(s, { tipo: "ir_batalla" });
-    for (const c of j.batalla.filter(Boolean)) {
+    for (const c of [...j.batalla, ...j.defensa].filter(Boolean)) {
       resp(); if (Math.random() < 0.3) J(s, { tipo: "usar_efecto", uid: c.uid });
       const r = g.jugadores.find((o) => o.equipo !== j.equipo); const o = [...r.batalla, ...r.defensa].filter(Boolean);
       const ag = (C[c.carta].acciones || []).includes("agrupar") ? j.batalla.filter((x) => x && x !== c && !x.ataco && (C[x.carta].acciones || []).includes("agrupar")).map((x) => x.uid) : [];
@@ -64,10 +65,12 @@ for (let p = 0; p < N; p++) {
     J(s, { tipo: "ir_nucleo2" });
     for (let k = 0; k < 20 && j.mano.length > 10; k++) J(s, { tipo: "descartar", uid: j.mano[0].uid });
     J(s, { tipo: "terminar_turno" });
-    if (g.pendiente) { atascadas++; break; }
+    if (g.pendiente || g.ventana) { atascadas++; break; }
   }
   if (g.fase === "terminada") fin++; turnos += g.turno;
 }
 console.log(`partidas terminadas ${fin}/${N} · turnos promedio ${(turnos / N).toFixed(1)} · atascadas ${atascadas} · cartas perdidas/duplicadas ${perdidas}`);
 console.log("cartas que se jugaron:", Object.keys(usados).length, "de", ids.length);
 console.log("errores de efectos:", Object.keys(efErr).length ? efErr : "ninguno");
+console.log("reacciones ofrecidas:", ventanas, "- efectos anulados:", anuladas);
+console.log("jugadas rechazadas:", JSON.stringify(errores));

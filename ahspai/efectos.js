@@ -38,6 +38,11 @@ module.exports = function (M) {
     M.disparar(g, inst, "alBajar", yo.asiento);
   }, k);
   const activarGratis = (k = "sel") => cadaSel((g, inst, ev, yo) => { const l = M.ubicar(g, inst.uid); if (l) M.activarCarta(g, yo, inst, l, ev, "gratis"); }, k);
+  const anularRespondida = (sirve) => fn((g, ctx, ev) => {
+    const r = ctx.responde, c = r && g.cartas[r.carta];
+    if (!c || !sirve(c) || (c.acciones || []).includes("imparable")) { ev.push({ tipo: "efecto_no_cumple", carta: ctx.carta }); return; }
+    M.anular(g, r.uid, ev);
+  });
   const tomarTope = (mazo, n) => fn((g, ctx, ev, yo) => { for (let i = 0; i < n; i++) M.robar(g, yo, mazo, ev); });
   const mismoTablero = (g, a, b) => M.cartasEnTablero(a).includes(b);
   const enZona = (j, inst, zona) => j[zona].includes(inst);
@@ -55,7 +60,7 @@ module.exports = function (M) {
     "AHA-25": { // Ama Sua, Ama Llulla, Ama Quella
       alActivar: [opcion("Ama Sua: elige un efecto", [
         ["Baja una unidad humana comun/especial gratis", [elegir(Y("mano"), { ...HUM, clase: COM_ESP }, { min: 1, titulo: "Elige la unidad a bajar gratis" }), bajarGratis()]],
-        ["Anula el efecto de un suceso simple", [fn((g, ctx, ev) => ev.push({ tipo: "anulado", carta: ctx.carta, nota: "sin_efecto_que_anular" }))]],
+        ["Anula el efecto de un suceso simple", [anularRespondida((c) => c.tipo === "suceso" && c.alineamiento === "simple")]],
         ["Ambos revelan sus cartas", [fn((g, ctx, ev) => { for (const j of g.jugadores) ev.push({ tipo: "mano_revelada", jugador: j.asiento, cartas: j.mano.map((c) => c.carta) }); })]],
       ])],
     },
@@ -76,8 +81,9 @@ module.exports = function (M) {
         ])],
     },
     "AHA-22": { // Guallcanga del Supay
-      alActivar: [elegir(T("campo"), HUM, { min: 1, titulo: "Equipa Guallcanga a una Unidad Humana" }),
+      alActivar: [elegir(T("campo"), { ...HUM, noEquipada: true }, { min: 1, titulo: "Equipa Guallcanga a una Unidad Humana" }),
         fn((g, ctx, ev) => { const o = sel(ctx)[0]; const yo = g.jugadores[ctx.jugador]; const obj = yo.reciclaje.find((c) => c.uid === ctx.fuente); if (!o || !obj) return; M.equiparA(g, obj, o, ev, [{ defensa: 5 }]); o.pos = "def"; o.soloDefensa = true; })],
+      soloEquipa: true,
       equipa: { objetivo: HUM, mods: [{ defensa: 5 }] },
     },
     "AHA-34": { // Furufurhue
@@ -105,8 +111,9 @@ module.exports = function (M) {
       },
     },
     "AHA-23": { // Hacha Arrojadiza
-      alActivar: [elegir(T("campo"), { tipo: "unidad", alineamiento: "belico" }, { min: 1, titulo: "Equipa el Hacha a una Unidad Bélica" }),
+      alActivar: [elegir(T("campo"), { tipo: "unidad", alineamiento: "belico", noEquipada: true }, { min: 1, titulo: "Equipa el Hacha a una Unidad Bélica" }),
         fn((g, ctx, ev) => { const o = sel(ctx)[0]; const obj = g.jugadores[ctx.jugador].reciclaje.find((c) => c.uid === ctx.fuente); if (o && obj) M.equiparA(g, obj, o, ev, [{ ataque: 2, dura: "hasta_atacar" }]); })],
+      soloEquipa: true,
       equipa: { objetivo: { tipo: "unidad", alineamiento: "belico" }, mods: [{ ataque: 2, dura: "hasta_atacar" }] },
       descartarAlAtacar: true,
     },
@@ -143,7 +150,10 @@ module.exports = function (M) {
       alDesacuartelar: (g, u) => { if (!u.bonoPirca) { u.bonoPirca = true; M.modificar(u, 1, 1, "siempre", "Pirca"); } },
     },
     "AHA-33": { alActivar: [ganar({ alimento: 3, capital: 3 }), elegir(Y("principal"), { tipo: "suceso", elemento: "luz" }, { min: 1, titulo: "Busca un Suceso de LUZ" }), mover("mano")] }, // Primera Estrella
-    "AHA-40": { alBajar: [ganar({ alimento: 3 })] }, // Sachayoj (falta: reemplazar a una estructura TIERRA)
+    "AHA-40": {
+      alBajar: [ganar({ alimento: 3 })],
+      sustituye: (g, f, caida) => es(g, caida, { tipo: "estructura", elemento: "tierra" }),
+    },
     "AHA-19": { alBajar: [elegir(Y("principal"), { elemento: "luz" }, { min: 1, titulo: "Agrega una carta de LUZ a tu mano" }), mover("mano")] }, // Templo del Sol
     "AHA-06": { // Willak Uma
       alBajar: (g, ctx) => {
@@ -212,7 +222,7 @@ module.exports = function (M) {
     "ENC-026": { // Santo Grial
       alActivar: [opcion("Santo Grial: elige un efecto", [
         ["Anula un ataque enemigo", [fn((g, ctx, ev) => { if (g.ataque) { g.ataque.anulado = true; ev.push({ tipo: "ataque_anulado", motivo: "santo_grial" }); } })]],
-        ["Anula el efecto de una carta de OSCURIDAD", [fn((g, ctx, ev) => ev.push({ tipo: "anulado", carta: ctx.carta, nota: "sin_efecto_que_anular" }))]],
+        ["Anula el efecto de una carta de OSCURIDAD", [anularRespondida((c) => (c.elemento || []).includes("oscuridad"))]],
         ["Coloca una Humana Común/Especial del Mausoleo", [elegir(Y("mausoleo"), { ...HUM, clase: COM_ESP }, { min: 1, titulo: "Elige la unidad a colocar" }), mover("colocar")]],
       ])],
     },
@@ -233,8 +243,9 @@ module.exports = function (M) {
       aura: (g, f, jf, o, jo) => (jf === jo && es(g, o, { ...HUM, clase: "comun" }) ? (o.pos === "def" ? { defensa: 1 } : { ataque: 1 }) : null),
     },
     "GL-10": { // Báculo del Poder
-      alActivar: [elegir(T("campo"), { ...HUM, alineamiento: "espiritista" }, { min: 1, titulo: "Equipa el Báculo a una Humana Espiritista" }),
+      alActivar: [elegir(T("campo"), { ...HUM, alineamiento: "espiritista", noEquipada: true }, { min: 1, titulo: "Equipa el Báculo a una Humana Espiritista" }),
         fn((g, ctx, ev) => { const o = sel(ctx)[0]; const obj = g.jugadores[ctx.jugador].reciclaje.find((c) => c.uid === ctx.fuente); if (o && obj) { M.equiparA(g, obj, o, ev, [{ ataque: 2, defensa: 1 }]); o.inbloqueable = true; } })],
+      soloEquipa: true,
       equipa: { objetivo: { ...HUM, alineamiento: "espiritista" }, mods: [{ ataque: 2, defensa: 1 }] },
     },
     "GL-02": { // Beata Benefactora
@@ -289,7 +300,7 @@ module.exports = function (M) {
     // ================= VALLE PATAGÓNICO =================
     "VP-16": { // Círculo del Hain
       alBajar: (g, ctx, inst) => [elegir(Y("sobrenatural"), { tipo: "unidad", sobrenatural: true, clase: "comun" }, { min: 1, titulo: "Coloca una Sobrenatural Común y acuartélala aquí" }),
-        cadaSel((gg, u, ev, yo) => { const l = M.ubicar(gg, u.uid); if (!l) return; l.quitar(); u.pos = "atk"; u.bonoCuartel = "def"; u.acuarteloTurno = gg.turno; if (!inst.acuartelados) inst.acuartelados = []; inst.acuartelados.push(u); ev.push({ tipo: "acuartelada", jugador: yo.asiento, uid: u.uid, carta: u.carta, estructura: inst.uid, desde: "sobrenatural", bono: "def" }); })],
+        cadaSel((gg, u, ev, yo) => { const l = M.ubicar(gg, u.uid), e = M.ubicar(gg, inst.uid); if (!l || !e || !["batalla", "defensa"].includes(e.zona)) return; l.quitar(); u.pos = "atk"; u.bonoCuartel = "def"; u.acuarteloTurno = gg.turno; if (!inst.acuartelados) inst.acuartelados = []; inst.acuartelados.push(u); ev.push({ tipo: "acuartelada", jugador: yo.asiento, uid: u.uid, carta: u.carta, estructura: inst.uid, desde: "sobrenatural", bono: "def" }); })],
       alDerrotar: (g, ctx) => {
         const yo = g.jugadores[ctx.jugador]; const rec = g.equipos[yo.equipo].recursos;
         const pagable = (gg, i) => { const c = carta(gg, i).costo || {}; return M.RECURSOS.every((x) => rec[x] >= Math.max(0, (c[x] || 0) - 2)); };
@@ -310,6 +321,7 @@ module.exports = function (M) {
       },
     },
     "VP-14": { // Walichu
+      anulaAgrupar: true,
       alBajar: [elegir(T("campo"), { tipo: "estructura" }, { min: 1, titulo: "Derrota una Estructura" }), cadaSel((g, i, ev) => M.derrotar(g, i, ev))],
       aura: (g, f, jf, o) => (es(g, o, { ...HUM, naturaleza: "masculino", clase: COM_ESP }) ? { ataque: -2 } : null),
     },
@@ -372,7 +384,7 @@ module.exports = function (M) {
       pvAlDerrotar: (g, yo, v, pv) => Math.min(pv, 1),
     },
     "AHA-03": { // Quirquincho: al morir se equipa a una humana (+1 DEF)
-      alDerrotar: [elegir(Y("campo"), HUM, { max: 1, titulo: "Quirquincho: equípalo a una Unidad Humana (+1 DEF)" }),
+      alDerrotar: [elegir(Y("campo"), { ...HUM, noEquipada: true }, { max: 1, titulo: "Quirquincho: equípalo a una Unidad Humana (+1 DEF)" }),
         fn((g, ctx, ev, yo) => {
           const obj = [...yo.mausoleo].reverse().find((c) => c.uid === ctx.fuente); if (!obj) return;
           const o = sel(ctx)[0];
@@ -381,7 +393,7 @@ module.exports = function (M) {
           if (k >= 0) { yo.mausoleo.splice(yo.mausoleo.indexOf(obj), 1); yo.permanentes[k] = obj; ev.push({ tipo: "movida", uid: obj.uid, carta: obj.carta, de: "mausoleo", a: "permanentes", jugador: yo.asiento }); }
         })],
       // Desde la zona de permanentes se puede equipar después
-      usar: { etapas: ["nucleo1", "nucleo2"], pasos: (g, ctx, inst) => [elegir(Y("campo"), HUM, { min: 1, titulo: "Equipa el Quirquincho a una Unidad Humana" }),
+      usar: { etapas: ["nucleo1", "nucleo2"], pasos: (g, ctx, inst) => [elegir(Y("campo"), { ...HUM, noEquipada: true }, { min: 1, titulo: "Equipa el Quirquincho a una Unidad Humana" }),
         fn((gg, c, ev, yo) => { const o = sel(c)[0]; const k = yo.permanentes.indexOf(inst); if (!o || k < 0) return; yo.permanentes[k] = null; M.equiparA(gg, inst, o, ev, [{ defensa: 1 }]); })] },
     },
     "AHA-07": { alBajar: [elegir(T("campo"), { tipo: "unidad", clase: COM_ESP, maxAtaque: 3 }, { min: 1, titulo: "Lariku: envía al Mausoleo una Unidad Común/Especial (ATK 3 o menos)" }), enviarSel("mausoleo")] },
@@ -407,7 +419,7 @@ module.exports = function (M) {
     "AHA-21": { // Cerbatana Guaraní
       alActivar: [opcion("Cerbatana Guaraní", [
         ["2 de Herida a una Humana o Animal Común/Especial", [elegir(T("campo"), { ...HUM_ANI, clase: COM_ESP }, { min: 1 }), herirSel(2)]],
-        ["Equiparla a una Unidad Humana (+1 ATK)", [elegir(T("campo"), HUM, { min: 1 }), fn((g, ctx, ev) => { const o = sel(ctx)[0]; const obj = g.jugadores[ctx.jugador].reciclaje.find((c) => c.uid === ctx.fuente); if (o && obj) M.equiparA(g, obj, o, ev, [{ ataque: 1 }]); })]],
+        ["Equiparla a una Unidad Humana (+1 ATK)", [elegir(T("campo"), { ...HUM, noEquipada: true }, { min: 1, titulo: "Equipa la Cerbatana" }), fn((g, ctx, ev) => { const o = sel(ctx)[0]; const obj = g.jugadores[ctx.jugador].reciclaje.find((c) => c.uid === ctx.fuente); if (o && obj) M.equiparA(g, obj, o, ev, [{ ataque: 1 }]); })]],
       ])],
       equipa: { objetivo: HUM, mods: [{ ataque: 1 }] },
     },
@@ -419,7 +431,7 @@ module.exports = function (M) {
           const uno = opcion("Huaca Hampatu: genera 1 recurso", [["Alimento", [ganar({ alimento: 1 })]], ["Capital", [ganar({ capital: 1 })]], ["Creencia", [ganar({ creencia: 1 })]]]);
           pasos.push(uno, uno);
         }
-        pasos.push(elegir(T("campo"), { tipo: "unidad", alineamiento: "espiritista" }, { max: 1, titulo: "Equipa la Huaca a una Unidad Espiritista" }),
+        pasos.push(elegir(T("campo"), { tipo: "unidad", alineamiento: "espiritista", noEquipada: true }, { max: 1, titulo: "Equipa la Huaca a una Unidad Espiritista" }),
           fn((gg, c, ev) => { const o = sel(c)[0]; const obj = yo.reciclaje.find((x) => x.uid === c.fuente); if (o && obj) M.equiparA(gg, obj, o, ev, []); }));
         return pasos;
       },
@@ -512,7 +524,7 @@ module.exports = function (M) {
     },
     "ENC-23": { alActivar: [fn((g, ctx, ev, yo) => { const n = M.cartasEnTablero(yo).some((c) => es(g, c, { tipo: "unidad", alineamiento: "espiritista" })) ? 5 : 3; g.equipos[yo.equipo].recursos.creencia += n; ev.push({ tipo: "genera", equipo: yo.equipo, recursos: { creencia: n } }); })] }, // Sagrada Biblia
     "ENC-24": { // Montura: la humana monta al animal (el animal suma su ataque)
-      alActivar: [elegir(Y("campo"), { tipo: "unidad", especie: "animal", clase: COM_ESP, maxAtkODef: 4 }, { min: 1, titulo: "Montura: elige el Animal", guardar: "an" }),
+      alActivar: [elegir(Y("campo"), { tipo: "unidad", especie: "animal", clase: COM_ESP, maxAtkODef: 4, noEquipada: true }, { min: 1, titulo: "Montura: elige el Animal", guardar: "an" }),
         elegir(Y("campo"), HUM, { min: 1, titulo: "Elige la Unidad Humana que lo monta", guardar: "h" }),
         fn((g, ctx, ev, yo) => {
           const an = sel(ctx, "an")[0], h = sel(ctx, "h")[0]; const obj = yo.reciclaje.find((c) => c.uid === ctx.fuente); if (!an || !h || !obj) return;
@@ -522,7 +534,8 @@ module.exports = function (M) {
       equipa: { objetivo: { tipo: "unidad", especie: "animal" }, mods: [] },
     },
     "ENC-25": { // Peto del Conquistador
-      alActivar: [elegir(T("campo"), HUM, { min: 1, titulo: "Equipa el Peto a una Unidad Humana (+2 DEF)" }), fn((g, ctx, ev) => { const o = sel(ctx)[0]; const obj = g.jugadores[ctx.jugador].reciclaje.find((c) => c.uid === ctx.fuente); if (o && obj) M.equiparA(g, obj, o, ev, [{ defensa: 2 }]); })],
+      alActivar: [elegir(T("campo"), { ...HUM, noEquipada: true }, { min: 1, titulo: "Equipa el Peto a una Unidad Humana (+2 DEF)" }), fn((g, ctx, ev) => { const o = sel(ctx)[0]; const obj = g.jugadores[ctx.jugador].reciclaje.find((c) => c.uid === ctx.fuente); if (o && obj) M.equiparA(g, obj, o, ev, [{ defensa: 2 }]); })],
+      soloEquipa: true,
       equipa: { objetivo: HUM, mods: [{ defensa: 2 }] },
     },
     "ENC-27": { alActivar: [fn((g, ctx, ev, yo) => { const n = M.cartasEnTablero(yo).some((c) => es(g, c, { tipo: "unidad", clase: "imperial" })) ? 6 : 4; g.equipos[yo.equipo].recursos.capital += n; ev.push({ tipo: "genera", equipo: yo.equipo, recursos: { capital: n } }); })] }, // Monedas

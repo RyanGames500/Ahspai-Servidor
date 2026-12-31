@@ -286,7 +286,7 @@ const NUEVAS = {
   "brio": "Viva",
   "costo": { "creencia": 5 },
   "acciones": ["inalcanzable", "lealtad"],
-  "inalcanzable": 5,
+  "inalcanzable": "V",
   "lealtad": "AGUA",
   "efecto": "(Requisito): 1 Unidad Espiritista en TU tablero. (Al bajar): Busca una carta elemento AGUA de TU mazo Principal y envíala a tu mano. (En tablero): Disminuye 2 de defensa y 2 de ataque a todas las cartas elemento FUEGO.",
   "leyenda": "Diosa de las Aguas",
@@ -332,6 +332,7 @@ const NUEVAS = {
   "brio": "Reencarnado",
   "costo": { "creencia": 8 },
   "acciones": ["emboscar", "inalcanzable"],
+  "inalcanzable": "F",
   "efecto": "(En tablero, TU turno / Fase Batalla): Reduce la defensa de Unidades Humanas a 0. (En tablero, turno del oponente / Fase Batalla): Reduce 3 de ataque a Unidades Humanas. (Al ser derrotado): Agrega una carta con \"Huevo\" en su nombre de tu mazo Principal a TU mano y actívala gratis.",
   "alineamientoTexto": "Deidad",
   "sobrenatural": true
@@ -672,14 +673,4 @@ const NUEVAS = {
 
 module.exports = NUEVAS;
 
-// Une las cartas nuevas a cartas.js (la MISMA instancia de modulo que usa el
-// servidor, asi todos los require("./cartas.js") ya las ven). Cubre las copias
-// de la raiz y de la carpeta ahspai/ del repo.
-(function () {
-  for (const rel of ["./cartas.js", "../cartas.js", "./ahspai/cartas.js"]) {
-    try {
-      const c = require(rel);
-      if (c && typeof c === "object") Object.assign(c, NUEVAS);
-    } catch (e) { /* esa copia no existe en esta carpeta: normal */ }
-  }
-})();
+Object.assign(require("./cartas.js"), NUEVAS);
