@@ -2,7 +2,7 @@
 // Revisa que ninguna carta se pierda o se duplique y que ningún efecto tire error.
 const M = require("./motor.js"), C = require("./cartas.js");
 const ids = Object.keys(C);
-const lim = (c) => c.sobrenatural ? 2 : c.tipo === "estructura" ? 3 : ({ peon: 4, belico: 3, heroe: 3, lider: 1 })[c.alineamiento] ?? 3;
+const lim = M.maxCopias;
 const pick = (f, n, desde = 0) => { const out = []; const L = [...ids.slice(desde), ...ids.slice(0, desde)]; for (const id of L) { const c = C[id]; if (!f(c)) continue; for (let k = 0; k < lim(c) && out.length < n; k++) out.push(id); } return out; };
 // node sim_efectos.js 300 regalo  -> juega con los mazos de regalo AHAHO vs ENCUENTRO
 const REGALO = process.argv[3] === "regalo" ? (() => { const R = require("./regalo.js"), K = require("./cuentas.js"); return ["AHAHO", "ENCUENTRO"].map((e) => { const m = K.mazoInicial(R.coleccion(e, C)); return { principal: m.principal, sobrenatural: m.sobrenatural, recursos: m.recursos }; }); })() : null;

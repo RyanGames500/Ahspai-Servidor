@@ -30,7 +30,7 @@ const REGLAS = {
     sobrenatural: [2, 12],
     recursos: [8, 12],
   },
-  copias: { peon: 4, belico: 3, heroe: 3, lider: 1, sobrenatural: 2, estructura: 3 },
+  copias: { normal: 3, peonSinEfecto: 4, lider: 1, sobrenatural: 2 },
 };
 const RECURSOS = ["alimento", "capital", "creencia"];
 
@@ -142,6 +142,12 @@ function yaEquipada(g, inst, idCarta) {
 // ------------------------------------------------------------------
 // Validar un mazo
 // ------------------------------------------------------------------
+function maxCopias(c) {
+  if (c.sobrenatural) return REGLAS.copias.sobrenatural;
+  if (c.alineamiento === "lider") return REGLAS.copias.lider;
+  if (c.tipo === "unidad" && c.alineamiento === "peon" && !c.efecto) return REGLAS.copias.peonSinEfecto;
+  return REGLAS.copias.normal;
+}
 function validarMazo(mazo, cartas) {
   for (const nombre of ["principal", "sobrenatural", "recursos"]) {
     const lista = mazo[nombre] || [];
@@ -160,10 +166,8 @@ function validarMazo(mazo, cartas) {
   const cuenta = {};
   for (const id of [...mazo.principal, ...mazo.sobrenatural, ...mazo.recursos]) cuenta[id] = (cuenta[id] || 0) + 1;
   for (const [id, n] of Object.entries(cuenta)) {
-    const c = cartas[id];
-    const tipoCopia = c.sobrenatural ? "sobrenatural" : c.tipo === "estructura" ? "estructura" : c.alineamiento;
-    const max = REGLAS.copias[tipoCopia];
-    if (max !== undefined && n > max) return `demasiadas_copias_${id}_${n}_max_${max}`;
+    const max = maxCopias(cartas[id]);
+    if (n > max) return `demasiadas_copias_${id}_${n}_max_${max}`;
   }
   return null;
 }
@@ -1564,7 +1568,7 @@ function eventosPara(eventos, asiento) {
   });
 }
 
-module.exports = { REGLAS, crearPartida, jugar, vistaPara, eventosPara, validarMazo, EF,
+module.exports = { maxCopias, REGLAS, crearPartida, jugar, vistaPara, eventosPara, validarMazo, EF,
   // para los efectos de cartas y las pruebas
   _candidatos: (g, ctx, de, f) => candidatos(g, ctx, de, f ? filtro(f) : null),
   _h: { ataqueDe, defensaDe, herir, contusionar, curar, modificar, quitarMods, bonos, cartasEnTablero, ubicar, mover, equiparA, encolar, ejecutar, derrotar } };

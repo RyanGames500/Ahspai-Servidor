@@ -1178,5 +1178,14 @@ prueba("Xalpen: siempre pide 2 humanas de la mano, el tablero, el cuartel o la r
     igual(j.batalla[0], x, caso + " Xalpen en la mesa");
   }
 });
+prueba("copias por mazo: 3 de cada carta, 4 solo de los peones sin efecto", () => {
+  const de = (id) => M.maxCopias(R[id]);
+  for (const id of ["AHA-12", "AHA-13", "ENC-01", "ENC-02"]) igual(de(id), 4, id);
+  for (const id of ["VP-05", "VP-02", "AHA-27", "AHA-23", "AHA-17", "AHA-05"]) igual(de(id), 3, id);
+  for (const id of Object.keys(R)) igual(de(id) === 4, ["AHA-12", "AHA-13", "ENC-01", "ENC-02"].includes(id), "solo esas 4: " + id);
+  const g = real(), armar = (id, n) => { const ids = Object.keys(R).filter((k) => R[k].tipo !== "estructura" && !R[k].sobrenatural && k !== id), es = Object.keys(R).filter((k) => R[k].tipo === "estructura"), so = Object.keys(R).filter((k) => R[k].sobrenatural); return { principal: ids.slice(0, 40).concat(Array(n).fill(id)), sobrenatural: so.slice(0, 2), recursos: es.slice(0, 8) }; };
+  igual(M.validarMazo(armar("AHA-27", 3), R), null, "3 Coca"); igual(M.validarMazo(armar("AHA-27", 4), R), "demasiadas_copias_AHA-27_4_max_3", "4 Coca");
+  igual(M.validarMazo(armar("ENC-01", 4), R), null, "4 Aldeana"); igual(M.validarMazo(armar("ENC-01", 5), R), "demasiadas_copias_ENC-01_5_max_4", "5 Aldeana");
+});
 console.log(`\n${pasaron} pasaron, ${fallaron} fallaron\n`);
 process.exit(fallaron ? 1 : 0);

@@ -31,7 +31,7 @@ function ahspaiEnviarCatalogo(api, pid) {
   const claves = Object.keys(CARTAS);
   for (let i = 0; i < claves.length; i += 6) {
     const parte = {};
-    for (const k of claves.slice(i, i + 6)) parte[k] = { ...CARTAS[k], rareza: RAREZAS[k] || "comun" };
+    for (const k of claves.slice(i, i + 6)) parte[k] = { ...CARTAS[k], rareza: RAREZAS[k] || "comun", max_copias: motor.maxCopias(CARTAS[k]) };
     api.sendTo(pid, "ahspai_catalogo", { parte, total: claves.length });
   }
 }
@@ -103,7 +103,7 @@ function ahspaiPremiar(api, pt) {
 // Copias: Peón 4, Bélico/Héroe 3, Líder 1, Sobrenatural 2, Estructura 3, el resto 3 (por confirmar).
 function mazoPrueba() {
   const ids = Object.keys(CARTAS);
-  const copias = (c) => (c.sobrenatural ? 2 : c.tipo === "estructura" ? 3 : ({ peon: 4, belico: 3, heroe: 3, lider: 1 })[c.alineamiento] ?? 3);
+  const copias = motor.maxCopias;
   const tomar = (filtro, max) => {
     const out = [];
     for (const id of ids) {

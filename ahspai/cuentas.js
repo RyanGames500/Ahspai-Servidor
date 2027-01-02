@@ -355,6 +355,8 @@ function completar(f) {
   const d = f.datos;
   if (!Array.isArray(d.mazos)) d.mazos = [null, null, null, null, null];
   if (!d.elegir_mazo && !d.mazos.some(Boolean)) { d.mazos[0] = mazoInicial(d.coleccion); d.activo = d.mazos[0].listo ? 0 : -1; }
+  for (const m of d.mazos) if (m) m.listo = !!revisarMazo(d.coleccion, m).listo;
+  if (d.activo >= 0 && !(d.mazos[d.activo] && d.mazos[d.activo].listo)) d.activo = -1;
   if (!d.creado) d.creado = new Date().toISOString();
 }
 
