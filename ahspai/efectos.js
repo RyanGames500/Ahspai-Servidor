@@ -70,10 +70,7 @@ module.exports = function (M) {
     },
     "AHA-15": { alBajar: [elegir(Y("reciclaje"), null, { min: 1, titulo: "Toma una carta del reciclaje" }), mover("mano")] }, // Ayni
     "AHA-27": { // Coca
-      alActivar: [opcion("Coca: a tus Unidades Humanas este turno", [
-        ["+3 de defensa", [fn((g, ctx, ev, yo) => { for (const c of M.cartasEnTablero(yo)) if (es(g, c, HUM)) M.modificar(c, 0, 3, "turno", "Coca"); })]],
-        ["+2 de ataque", [fn((g, ctx, ev, yo) => { for (const c of M.cartasEnTablero(yo)) if (es(g, c, HUM)) M.modificar(c, 2, 0, "turno", "Coca"); })]],
-      ])],
+      alActivar: [fn((g, ctx, ev, yo) => { for (const c of M.cartasEnTablero(yo)) if (es(g, c, HUM)) M.modificar(c, 2, 3, "turno", "Coca"); })],
     },
     "AHA-04": { // Cóndor Andino
       alBajar: [elegir(T("campo"), { tipo: "unidad", especie: "animal", clase: COM_ESP, maxDefensa: 3, si: (g, i) => true }, { titulo: "Puedes elegir 1 Unidad Animal (DEF 3 o menos)" }),
@@ -355,9 +352,9 @@ module.exports = function (M) {
 
     // ================= COSTOS EXTRA =================
     "AHA-39": { // Xalpen la Insaciable
-      costoExtra: { // 2 Unidades Humanas de tu tablero al Mausoleo
-        puede: (g, j, inst) => M.cartasEnTablero(j).filter((c) => c !== inst && es(g, c, HUM)).length >= 2,
-        pasos: (g, ctx, inst) => [elegir(Y("campo"), { ...HUM, si: (gg, c) => c !== inst }, { min: 2, max: 2, titulo: "Costo de Xalpen: sacrifica 2 Unidades Humanas" }), enviarSel("mausoleo")],
+      costoExtra: {
+        puede: (g, j, inst) => [...j.mano, ...M.cartasEnTablero(j), ...j.reserva].filter((c) => c !== inst && es(g, c, HUM)).length >= 2,
+        pasos: (g, ctx, inst) => [{ ...elegir([Y("mano"), Y("tablero"), Y("reserva")], { ...HUM, si: (gg, c) => c !== inst }, { min: 2, max: 2, titulo: "Costo de Xalpen: sacrifica 2 Unidades Humanas" }), costo: true }, enviarSel("mausoleo")],
       },
       alBajar: [fn((g, ctx, ev) => { for (const j of g.jugadores) for (const c of [...M.cartasEnTablero(j)]) if (es(g, c, { ...HUM, clase: COM_ESP })) M.mover(g, c, "abismo", null, ev); })],
       usar: { etapas: ["batalla"], pasos: (g, ctx, inst) => [
@@ -544,7 +541,7 @@ module.exports = function (M) {
     "ENC-22": { // Trato con Mandinga
       costoExtra: {
         puede: (g, j) => [...j.mano, ...M.cartasEnTablero(j)].some((c) => es(g, c, { ...HUM, si: (gg, x) => (carta(gg, x).ataque || 0) >= 2 })),
-        pasos: [elegir([Y("mano"), Y("campo")], { ...HUM, si: (g, x) => (carta(g, x).ataque || 0) >= 2 }, { min: 1, max: 1, titulo: "Trato con Mandinga: sacrifica una Humana (ATK 2 o más)", guardar: "s" }), enviarSel("mausoleo", "s")],
+        pasos: [{ ...elegir([Y("mano"), Y("tablero")], { ...HUM, si: (g, x) => (carta(g, x).ataque || 0) >= 2 }, { min: 1, max: 1, titulo: "Trato con Mandinga: sacrifica una Humana (ATK 2 o más)", guardar: "s" }), costo: true }, enviarSel("mausoleo", "s")],
       },
       alActivar: [elegir(T("campo"), { si: (g, x) => es(g, x, HUM) || (es(g, x, { tipo: "estructura" }) && !es(g, x, { elemento: ["luz", "oscuridad"] })) }, { min: 1, titulo: "Envía al Mausoleo una Humana o una Estructura (no LUZ ni OSCURIDAD)" }), enviarSel("mausoleo")],
     },

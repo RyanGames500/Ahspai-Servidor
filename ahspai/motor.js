@@ -696,7 +696,7 @@ function filtro(f) {
   return prueba;
 }
 // Cartas candidatas: de = [{ j: "yo"|"rival"|"todos", zona }]
-function candidatos(g, ctx, de, f) {
+function candidatos(g, ctx, de, f, costo) {
   const out = [];
   const yo = g.jugadores[ctx.jugador];
   for (const d of de) {
@@ -712,10 +712,10 @@ function candidatos(g, ctx, de, f) {
         // Cartas que no pueden ser afectadas por este efecto (ej. Furufurhue en defensa)
         const di = EF.cartas[inst.carta];
         const cf = g.cartas[ctx.carta] || {};
-        const enMesa = ["tablero", "campo"].includes(d.zona) && inst.uid !== ctx.fuente;
+        const enMesa = !costo && ["tablero", "campo"].includes(d.zona) && inst.uid !== ctx.fuente;
         if (enMesa && !alcanza(g, inst, cf)) continue;
         if (enMesa && cf.tipo === "suceso" && cf.alineamiento === "simple" && tieneAccion(g, inst, "imparable")) continue;
-        if (di && di.inmune && ["tablero", "campo"].includes(d.zona) && di.inmune(g, inst, ctx)) continue;
+        if (!costo && di && di.inmune && ["tablero", "campo"].includes(d.zona) && di.inmune(g, inst, ctx)) continue;
         out.push({ inst, jugador: j.asiento, zona: d.zona });
       }
     }
@@ -826,7 +826,7 @@ function correrPaso(g, ctx, paso, ev) {
   switch (paso.op) {
     // Elegir cartas: { de, filtro, min, max, titulo, guardar }
     case "elegir": {
-      const cand = candidatos(g, ctx, paso.de, paso.filtro ? filtro(paso.filtro) : null);
+      const cand = candidatos(g, ctx, paso.de, paso.filtro ? filtro(paso.filtro) : null, paso.costo);
       const max = Math.min(paso.max === undefined ? 1 : paso.max, cand.length);
       const min = Math.min(paso.min === undefined ? 0 : paso.min, max);
       if (max === 0) { ctx.vars[paso.guardar || "sel"] = []; return; }

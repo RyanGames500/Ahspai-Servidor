@@ -620,13 +620,14 @@ prueba("Mita: busca hasta 2 humanas comunes del mazo a la mano", () => {
   if (g.pendiente) ok(M.jugar(g, 0, { tipo: "elegir", uids: ops.slice(0, 2).map((o) => o.uid) }), "elige");
   igual(j.mano.length, antes - 1 + Math.min(2, ops.length), "llegan a la mano");
 });
-prueba("Coca (suceso): opción +2 ATK a humanas y se va al reciclaje", () => {
+prueba("Coca (suceso): un solo efecto, +2 ATK y +3 DEF a tus humanas este turno", () => {
   const g = real(); ricos(g);
-  const h = poner(g, 0, "AHA-28", "batalla", 0, "atk"); const base = H.ataqueDe(g, h);
+  const h = poner(g, 0, "AHA-28", "batalla", 0, "atk"); const base = H.ataqueDe(g, h), dbase = H.defensaDe(g, h);
   const c = darMano(g, 0, "AHA-27");
   ok(M.jugar(g, 0, { tipo: "activar", uid: c.uid }), "activar");
-  ok(M.jugar(g, 0, { tipo: "elegir", opcion: 1 }), "+2 atk");
+  igual(g.pendiente, null, "no pregunta nada");
   igual(H.ataqueDe(g, h), base + 2, "+2");
+  igual(H.defensaDe(g, h), dbase + 3, "+3");
   igual(g.jugadores[0].reciclaje.includes(c) || g.jugadores[0].mausoleo.includes(c), true, "se descarta");
 });
 prueba("ya no se ponen cartas boca abajo", () => {
@@ -867,9 +868,11 @@ prueba("Reacción en Núcleo: Ama Sua anula un suceso simple", () => {
 prueba("si el rival pasa, la carta hace su efecto normal", () => {
   const g = real(); vaciar(g); ricos(g); ricos(g, 1);
   const c = darMano(g, 0, "AHA-27"); darMano(g, 1, "AHA-25");
+  const h = poner(g, 0, "AHA-28", "batalla", 0, "atk"), base = H.ataqueDe(g, h);
   ok(M.jugar(g, 0, { tipo: "activar", uid: c.uid }), "Coca");
+  igual(H.ataqueDe(g, h), base, "todavía no");
   ok(M.jugar(g, 1, { tipo: "responder" }), "pasa");
-  igual(g.ventana, null, "cerrada"); igual(g.pendiente.jugador, 0, "pregunta la Coca");
+  igual(g.ventana, null, "cerrada"); igual(H.ataqueDe(g, h), base + 2, "hace su efecto");
 });
 prueba("el atacante responde a la reacción y la anula", () => {
   const g = real(); vaciar(g); ricos(g); ricos(g, 1);
@@ -1008,7 +1011,7 @@ prueba("las reacciones no tienen límite al defender", () => {
   const a = poner(g, 0, "GL-16", "batalla", 0, "atk"), v = poner(g, 1, "AHA-05", "batalla", 0, "atk");
   const cs = [0, 1, 2, 3, 4].map(() => darMano(g, 1, "AHA-27")); irYa(g);
   ok(M.jugar(g, 0, { tipo: "atacar", uid: a.uid, objetivo: v.uid }), "ataca");
-  for (const c of cs) { g.equipos[1].recursos = { alimento: 9, capital: 9, creencia: 9 }; ok(M.jugar(g, 1, { tipo: "responder", uid: c.uid }), "coca"); ok(M.jugar(g, 1, { tipo: "elegir", opcion: 1 }), "atk"); }
+  for (const c of cs) { g.equipos[1].recursos = { alimento: 9, capital: 9, creencia: 9 }; ok(M.jugar(g, 1, { tipo: "responder", uid: c.uid }), "coca"); }
   igual(g.jugadores[1].mano.length, 0, "jugó las 5"); igual(g.ataque, null, "se resuelve");
 });
 prueba("ataque agrupado: 1 emboscada por atacante y todo le pega a la primera", () => {
@@ -1039,6 +1042,8 @@ prueba("un objeto con Emboscar no gasta la emboscada", () => {
 prueba("cadena de reacciones: una por movimiento y se resuelve de la última a la primera", () => {
   const g = real(); vaciar(g);
   const c = [0, 1, 0, 1, 0].map((a) => darMano(g, a, "AHA-27"));
+  const EF27 = M.EF.cartas["AHA-27"], pasos = EF27.alActivar, orden = [];
+  EF27.alActivar = [{ op: "fn", f: (gg, ctx) => orden.push(ctx.fuente) }];
   const paga = () => { for (const q of [0, 1]) g.equipos[q].recursos = { alimento: 9, capital: 9, creencia: 9 }; };
   paga(); ok(M.jugar(g, 0, { tipo: "activar", uid: c[0].uid }), "1");
   for (let k = 1; k < 5; k++) {
@@ -1046,7 +1051,7 @@ prueba("cadena de reacciones: una por movimiento y se resuelve de la última a l
     igual(M.jugar(g, (k + 1) % 2, { tipo: "responder" }).ok, false, "el que acaba de jugar espera");
     ok(M.jugar(g, k % 2, { tipo: "responder", uid: c[k].uid }), "reacción " + k);
   }
-  const orden = []; while (g.pendiente) { orden.push(g.cola[0].fuente); ok(M.jugar(g, g.pendiente.jugador, { tipo: "elegir", opcion: 0 }), "elige"); }
+  EF27.alActivar = pasos;
   igual(orden.join(), c.map((x) => x.uid).reverse().join(), "de la última a la primera");
 });
 prueba("al buscar en el mazo se revuelve, y robar o hacer mulligan no lo revuelve", () => {
@@ -1149,6 +1154,28 @@ prueba("las estructuras activas solo atacan unidades y las inactivas no atacan",
   for (const k of inactivas) {
     const h = real(); vaciar(h); const e = poner(h, 0, k, "defensa", 0, "atk"), u = poner(h, 1, "ENC-01", "batalla", 0, "atk"); irYa(h);
     igual(M.jugar(h, 0, { tipo: "atacar", uid: e.uid, objetivo: u.uid }).error, "una_estructura_inactiva_no_puede_atacar", k);
+  }
+});
+prueba("Xalpen: siempre pide 2 humanas de la mano, el tablero, el cuartel o la reserva", () => {
+  for (const caso of ["batalla", "cuartel", "mano", "reserva", "mezcla", "una", "ninguna"]) {
+    const g = real(); vaciar(g); ricos(g); const j = g.jugadores[0]; j.mano = []; j.reserva = [];
+    const mk = (carta) => ({ uid: g.sigUid++, carta, dueno: 0, pos: "atk", herida: 0, contusion: 0, mods: [], origen: "principal" });
+    const x = mk("AHA-39"); x.origen = "sobrenatural"; j.sobrenatural.push(x);
+    const u = [mk("ENC-01"), mk("ENC-01")];
+    if (caso === "batalla") { j.batalla[1] = u[0]; j.batalla[2] = u[1]; }
+    if (caso === "cuartel") poner(g, 0, "AHA-17", "defensa", 1, "def").acuartelados = u;
+    if (caso === "mano") j.mano.push(...u);
+    if (caso === "reserva") j.reserva.push(...u);
+    if (caso === "mezcla") { j.mano.push(u[0], mk("AHA-04"), mk("AHA-25")); j.reserva.push(u[1]); }
+    if (caso === "una") j.mano.push(u[0]);
+    const antes = g.equipos[0].recursos.creencia, r = M.jugar(g, 0, { tipo: "bajar", uid: x.uid, desde: "sobrenatural", zona: "batalla", casilla: 0, pos: "atk" });
+    if (caso === "una" || caso === "ninguna") { igual(r.error, "falta_costo_extra", caso); igual(g.equipos[0].recursos.creencia, antes, "no cobra"); continue; }
+    ok(r, caso);
+    igual(!!g.pendiente && g.pendiente.min === 2 && g.pendiente.opciones.length === 2, true, caso + " pide 2");
+    igual(M.jugar(g, 0, { tipo: "elegir", uids: [u[0].uid] }).ok, false, caso + " no acepta 1");
+    ok(M.jugar(g, 0, { tipo: "elegir", uids: u.map((c) => c.uid) }), caso + " paga");
+    igual(u.every((c) => j.mausoleo.includes(c)), true, caso + " al mausoleo");
+    igual(j.batalla[0], x, caso + " Xalpen en la mesa");
   }
 });
 console.log(`\n${pasaron} pasaron, ${fallaron} fallaron\n`);
