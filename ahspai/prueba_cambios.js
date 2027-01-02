@@ -1,0 +1,117 @@
+const assert = require("assert");
+const CUENTAS = require("./cuentas.js");
+const CARTAS = require("./cartas.js");
+const crear = require("./cambios.js");
+const falla = (p, m) => assert.rejects(async () => p(), (e) => e.message === m, "debia fallar con " + m);
+
+(async () => {
+  if (!process.env.DATABASE_URL) CUENTAS._usarMemoria();
+  await CUENTAS.iniciar();
+  const marca = Date.now().toString(36).slice(-6);
+  const [A, B, C] = ["ana", "beto", "caro"].map((x) => x + marca);
+  const linea = new Set([A, B, C]), jugando = new Set(), cola = [];
+  const X = crear({ CUENTAS, CARTAS, enLinea: (u) => linea.has(u), ocupado: (u) => jugando.has(u), enviar: (u, e, d) => cola.push([u, e, JSON.parse(JSON.stringify(d))]), alCambiarMazo: () => {} });
+  const ultimo = (u, e) => [...cola].reverse().find((x) => x[0] === u && x[1] === e)?.[2];
+  for (const u of [A, B, C]) { await CUENTAS.crear(u, "clave1"); await CUENTAS.elegirMazo(u, u === B ? "ENCUENTRO" : "AHAHO"); }
+  const total = async () => { let t = {}; for (const u of [A, B, C]) for (const [k, n] of Object.entries((await CUENTAS.verColeccion(u)).coleccion)) t[k] = (t[k] || 0) + n; return JSON.stringify(Object.entries(t).sort()); };
+
+  let i = await X.inicio(A);
+  assert.deepStrictEqual(i.libres, {}, "las de regalo no se cambian");
+  const regalo = Object.keys(i.coleccion)[0];
+  await falla(() => X.pedir(A, { usuario: B, da: [regalo], busca: ["ENC-01"] }), "esa_carta_no_se_puede_cambiar");
+  await CUENTAS.canjearCodigo(A, "GL003");
+  assert.deepStrictEqual((await X.inicio(A)).libres, {}, "las de codigos no se cambian");
+  for (const u of [A, B]) for (let k = 0; k < 6; k++) await CUENTAS.premiar(u, "ganada");
+  const sa = (await CUENTAS.comprarSobre(A, "todas")).cartas, sb = (await CUENTAS.comprarSobre(B, "todas")).cartas;
+  i = await X.inicio(A);
+  assert.strictEqual(Object.values(i.libres).reduce((a, n) => a + n, 0), 5, "las del sobre si");
+  const antes = await total();
+
+  await falla(() => X.pedir(A, { usuario: A, da: [sa[0]], busca: [sb[0]] }), "no_puedes_cambiar_contigo");
+  await falla(() => X.pedir(A, { usuario: "nadie_x", da: [sa[0]], busca: [sb[0]] }), "ese_usuario_no_existe");
+  await falla(() => X.pedir(A, { usuario: B, da: [], busca: [sb[0]] }), "elige_que_das");
+  await falla(() => X.pedir(A, { usuario: B, da: [sa[0]], busca: ["__proto__"] }), "carta_no_existe");
+  linea.delete(B);
+  await falla(() => X.pedir(A, { usuario: B, da: [sa[0]], busca: [sb[0]] }), "ese_jugador_no_esta_en_linea");
+  linea.add(B);
+  await X.pedir(A, { usuario: B.toUpperCase(), da: [sa[0]], busca: [sb[0]] });
+  await falla(() => X.pedir(A, { usuario: B, da: [sa[0]], busca: [sb[0]] }), "ya_le_enviaste_una_solicitud");
+  assert.strictEqual(ultimo(B, "ahspai_cambio_solicitudes").recibidas.length, 1);
+  assert.strictEqual(ultimo(C, "ahspai_cambio_solicitudes"), undefined, "nadie mas la ve");
+  assert.strictEqual((await X.inicio(C)).recibidas.length, 0);
+  const id = ultimo(B, "ahspai_cambio_solicitudes").recibidas[0].id;
+  await falla(() => X.abrir(C, id), "esa_solicitud_ya_no_esta");
+  await falla(() => X.abrir(A, id), "esa_solicitud_ya_no_esta");
+  await falla(() => X.quitarSolicitud(C, id), "esa_solicitud_ya_no_esta");
+  jugando.add(A);
+  await falla(() => X.abrir(B, id), "ese_jugador_esta_en_una_partida");
+  jugando.clear();
+  await X.abrir(B, id);
+  let ea = ultimo(A, "ahspai_cambio_estado"), eb = ultimo(B, "ahspai_cambio_estado");
+  assert.deepStrictEqual([ea.mias, ea.suyas, eb.mias, eb.suyas], [[sa[0]], [sb[0]], [sb[0]], [sa[0]]]);
+
+  X.escribir(A, "  hola\nbeto  ");
+  assert.deepStrictEqual([ultimo(B, "ahspai_cambio_chat").t, ultimo(B, "ahspai_cambio_chat").yo, ultimo(A, "ahspai_cambio_chat").yo], ["hola beto", false, true]);
+  await falla(() => X.escribir(C, "x"), "el_cambio_ya_termino");
+  for (let k = 0; k < 7; k++) X.escribir(A, "m" + k);
+  await falla(() => X.escribir(A, "otro"), "escribes_muy_rapido");
+
+  await X.trato(A, true, ea.ver);
+  assert.strictEqual(ultimo(B, "ahspai_cambio_estado").el_acepto, true);
+  const visto = ultimo(A, "ahspai_cambio_estado").ver;
+  await X.poner(B, [sb[1]]);
+  assert.strictEqual(ultimo(A, "ahspai_cambio_estado").yo_acepto, false, "cambiar la oferta quita el trato");
+  await falla(() => X.trato(A, true, visto), "la_oferta_cambio");
+  await falla(() => X.poner(B, ["ENC-01", "ENC-01", "ENC-01", "ENC-01", "ENC-01", "ENC-01"]), "esa_carta_no_se_puede_cambiar");
+  await falla(() => X.poner(B, Array(7).fill(sb[1])), "maximo_6_cartas");
+  await X.poner(B, []);
+  await falla(() => X.trato(A, true, ultimo(A, "ahspai_cambio_estado").ver), "los_dos_tienen_que_poner_cartas");
+  await X.poner(B, [sb[1], sb[2]]);
+  const ver = ultimo(A, "ahspai_cambio_estado").ver;
+  await X.trato(A, true, ver);
+  await X.trato(A, false);
+  assert.strictEqual(ultimo(B, "ahspai_cambio_estado").el_acepto, false);
+  await X.trato(A, true, ver);
+  const [r1, r2] = await Promise.allSettled([X.trato(B, true, ver), X.trato(B, true, ver)]);
+  assert.strictEqual(r1.value.hecho, true);
+  assert.strictEqual(r2.reason.message, "el_trato_se_esta_haciendo");
+  const fa = ultimo(A, "ahspai_cambio_fin"), fb = ultimo(B, "ahspai_cambio_fin");
+  assert.deepStrictEqual([fa.ok, fa.diste, fa.recibes, fb.recibes], [true, [sa[0]], [sb[1], sb[2]], [sa[0]]]);
+  assert.strictEqual(await total(), antes, "no se crean ni se pierden cartas");
+  const la = (await X.inicio(A)).libres;
+  assert.strictEqual(Object.values(la).reduce((a, n) => a + n, 0), 6);
+
+  const nueva = async () => { const ia = await X.inicio(A), ib = await X.inicio(B); await X.pedir(A, { usuario: B, da: [Object.keys(ia.libres)[0]], busca: [Object.keys(ib.libres)[0]] }); await X.abrir(B, ultimo(B, "ahspai_cambio_solicitudes").recibidas[0].id); };
+  await nueva();
+  X.rechazar(B);
+  assert.deepStrictEqual([ultimo(A, "ahspai_cambio_fin").ok, ultimo(A, "ahspai_cambio_fin").motivo, ultimo(B, "ahspai_cambio_fin").yo], [false, "rechazado", true]);
+  await nueva();
+  const ve = ultimo(A, "ahspai_cambio_estado").ver, en = ultimo(A, "ahspai_cambio_estado");
+  await X.trato(A, true, ve);
+  await CUENTAS.intercambiar(A, C, [], []);
+  const copiasA = (await X.inicio(A)).libres[en.mias[0]];
+  for (let k = 0; k < copiasA; k++) await CUENTAS.intercambiar(A, C, [en.mias[0]], []);
+  await falla(() => X.trato(B, true, ve), "ya_no_tienen_una_de_las_cartas");
+  assert.strictEqual(await total(), antes, "si falla no se pierde nada");
+  assert.strictEqual(ultimo(B, "ahspai_cambio_estado").yo_acepto, false);
+  X.salio(A);
+  assert.strictEqual(ultimo(B, "ahspai_cambio_fin").motivo, "se_fue");
+  assert.strictEqual(X._abiertos.size, 0);
+  await X.pedir(B, { usuario: C, da: [Object.keys((await X.inicio(B)).libres)[0]], busca: ["AHA-10"] });
+  X.salio(C);
+  assert.strictEqual(ultimo(B, "ahspai_cambio_solicitudes").enviadas.length, 0);
+
+  for (let k = 0; k < 60; k++) await CUENTAS.premiar(A, "ganada");
+  for (let k = 0; k < 30; k++) await CUENTAS.comprarSobre(A, "AHAHO");
+  const ia = await X.inicio(A), mz = (await CUENTAS.verMazos(A)).mazos[0];
+  const deMazo = mz.principal.find((x) => ia.libres[x] > 0), todas = Math.min(ia.libres[deMazo], ia.coleccion[deMazo]);
+  const col = ia.coleccion[deMazo], uso = mz.principal.filter((x) => x === deMazo).length;
+  const m = { ...mz, principal: mz.principal.filter((x) => x !== deMazo).slice(0, 40 - Math.min(col, 2)).concat(Array(Math.min(col, 2)).fill(deMazo)) };
+  for (let k = 0; k < todas; k++) await CUENTAS.intercambiar(A, C, [deMazo], []);
+  const des = await CUENTAS.verMazos(A);
+  for (const z of des.mazos) if (z) assert.ok(!CUENTAS.revisarMazo(des.coleccion, z).error, "los mazos quedan con cartas que si tiene");
+  await Promise.all([CUENTAS.premiar(A, "ganada"), CUENTAS.intercambiar(A, B, [Object.keys((await X.inicio(A)).libres)[0]], []), CUENTAS.comprarSobre(A, "todas")]);
+  for (const u of [A, B, C]) { const d = await X.inicio(u); for (const [k, n] of Object.entries(d.libres)) assert.ok(n > 0 && n <= d.coleccion[k], u + " " + k); }
+  console.log("intercambio: todo OK" + (process.env.DATABASE_URL ? " (Postgres)" : " (memoria)"));
+  process.exit(0);
+})().catch((e) => { console.error(e); process.exit(1); });

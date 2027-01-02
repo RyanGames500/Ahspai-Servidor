@@ -180,6 +180,29 @@ async function actualizar(f) {
   if (r.rowCount !== 1) throw new Error("conflicto");
   f.ver = ver + 1;
 }
+async function actualizarDos(f1, f2) {
+  await iniciar();
+  const dos = [f1, f2].sort((a, b) => (a.usuario < b.usuario ? -1 : 1));
+  if (memoria) {
+    for (const f of dos) { const x = memoria.get(f.usuario); if (!x || (x.ver || 0) !== (f.ver || 0)) throw new Error("conflicto"); }
+    for (const f of dos) { f.ver = (f.ver || 0) + 1; memoria.set(f.usuario, copia(f)); }
+    return;
+  }
+  const c = await pool.connect();
+  let roto = false;
+  try {
+    await c.query("BEGIN");
+    for (const f of dos) {
+      const r = await c.query("UPDATE ahspai_cuentas SET datos = $2, ver = ver + 1 WHERE usuario = $1 AND ver = $3", [f.usuario, JSON.stringify(f.datos), f.ver || 0]);
+      if (r.rowCount !== 1) throw new Error("conflicto");
+    }
+    await c.query("COMMIT");
+  } catch (e) {
+    try { await c.query("ROLLBACK"); } catch (x) { roto = true; }
+    throw e;
+  } finally { c.release(roto); }
+  for (const f of dos) f.ver = (f.ver || 0) + 1;
+}
 // Repite la operación (leyendo de nuevo) si hubo conflicto
 async function reintentar(fn) {
   for (let i = 0; ; i++) {
@@ -474,6 +497,7 @@ function sacarCarta(pool) {
 async function _comprarSobre(usuario, tipo) {
   if (!(tipo in SOBRES)) throw new Error("sobre_invalido");
   const f = await cargar(usuario);
+  await prepararLibres(f);
   if (f.datos.monedas < SOBRE.precio) throw new Error("no_te_alcanzan_las_monedas");
   const pool = Object.keys(CARTAS).filter((id) => !SOBRES[tipo] || CARTAS[id].expansion === SOBRES[tipo]);
   const cartas = [], nuevas = [];
@@ -481,6 +505,7 @@ async function _comprarSobre(usuario, tipo) {
     const id = sacarCarta(pool);
     if (!(f.datos.coleccion[id] > 0) && !nuevas.includes(id)) nuevas.push(id);
     f.datos.coleccion[id] = (f.datos.coleccion[id] || 0) + 1;
+    f.datos.libres[id] = (f.datos.libres[id] || 0) + 1;
     cartas.push(id);
   }
   f.datos.monedas -= SOBRE.precio;
@@ -551,6 +576,89 @@ async function listaAmigos(usuario) {
   const amigos = (await Promise.all((yo.datos.amigos || []).map(datosDe))).filter(Boolean);
   const solicitudes = (await Promise.all((yo.datos.solicitudes || []).map(datosDe))).filter(Boolean);
   return { amigos, solicitudes };
+}
+async function premiosCanjeados(usuario) {
+  if (memCodigos) return [...memCodigos.values()].filter((f) => f.canjes.includes(usuario)).map((f) => f.premio);
+  return (await pool.query("SELECT premio FROM ahspai_codigos WHERE canjes ? $1", [usuario])).rows.map((x) => x.premio);
+}
+async function prepararLibres(f) {
+  const d = f.datos;
+  if (d.libres) return;
+  d.libres = {};
+  if (!(d.sobres > 0)) return;
+  const premios = await premiosCanjeados(f.usuario);
+  if (premios.some((p) => p.sobre !== undefined)) return;
+  const fijas = {};
+  for (const col of [coleccionInicial(), coleccionRegalo("AHAHO"), coleccionRegalo("ENCUENTRO")]) for (const [id, n] of Object.entries(col)) fijas[id] = Math.max(fijas[id] || 0, n);
+  const sumar = (id, n) => { fijas[id] = (fijas[id] || 0) + n; };
+  for (const p of premios) {
+    if (p.mazo && MAZOS_CODIGO[p.mazo]) for (const [id, n] of Object.entries(cartasDeMazo(p.mazo))) sumar(id, n);
+    if (p.carta) sumar(p.carta, p.copias || 1);
+    for (const x of p.cartas || []) sumar(x.id, x.n);
+  }
+  for (const [id, n] of Object.entries(d.coleccion)) if (n > (fijas[id] || 0)) d.libres[id] = n - (fijas[id] || 0);
+}
+function usoEnMazos(d) {
+  const max = {};
+  for (const m of d.mazos) {
+    if (!m) continue;
+    const n = {};
+    for (const l of ["principal", "sobrenatural", "recursos"]) for (const id of m[l]) n[id] = (n[id] || 0) + 1;
+    for (const [id, x] of Object.entries(n)) max[id] = Math.max(max[id] || 0, x);
+  }
+  return max;
+}
+async function datosCambio(usuario, soloNombre) {
+  const f = await leer(usuario);
+  if (!f) { if (soloNombre) return null; throw new Error("cuenta_no_existe"); }
+  if (soloNombre) return { nombre: f.nombre };
+  completar(f);
+  await prepararLibres(f);
+  return { nombre: f.nombre, libres: f.datos.libres, en_mazo: usoEnMazos(f.datos), coleccion: f.datos.coleccion };
+}
+function recortarMazos(d) {
+  const tocados = [];
+  d.mazos.forEach((m, i) => {
+    if (!m) return;
+    const n = {};
+    let quito = false;
+    for (const l of ["principal", "sobrenatural", "recursos"]) m[l] = m[l].filter((id) => {
+      n[id] = (n[id] || 0) + 1;
+      if (n[id] <= (d.coleccion[id] || 0)) return true;
+      quito = true;
+      return false;
+    });
+    if (!quito) return;
+    m.listo = !!revisarMazo(d.coleccion, m).listo;
+    if (d.activo === i && !m.listo) d.activo = -1;
+    tocados.push(m.nombre);
+  });
+  return tocados;
+}
+async function _intercambiar(u1, u2, da1, da2) {
+  const f1 = await cargar(u1), f2 = await cargar(u2);
+  await prepararLibres(f1);
+  await prepararLibres(f2);
+  const sacar = (d, l) => { for (const id of l) {
+    if (!(d.libres[id] > 0) || !(d.coleccion[id] > 0)) throw new Error("ya_no_tienen_una_de_las_cartas");
+    if (--d.libres[id] === 0) delete d.libres[id];
+    if (--d.coleccion[id] === 0) delete d.coleccion[id];
+  } };
+  const meter = (d, l) => { for (const id of l) {
+    d.libres[id] = (d.libres[id] || 0) + 1;
+    d.coleccion[id] = (d.coleccion[id] || 0) + 1;
+  } };
+  sacar(f1.datos, da1); sacar(f2.datos, da2);
+  meter(f1.datos, da2); meter(f2.datos, da1);
+  const fecha = new Date().toISOString();
+  const out = {};
+  for (const [f, otro, dio, recibio] of [[f1, u2, da1, da2], [f2, u1, da2, da1]]) {
+    f.datos.cambios = [...(f.datos.cambios || []), { con: otro, dio, recibio, fecha }].slice(-20);
+    out[f.usuario] = { mazos: recortarMazos(f.datos) };
+  }
+  await actualizarDos(f1, f2);
+  for (const f of [f1, f2]) Object.assign(out[f.usuario], { perfil: perfil(f), mazo: mazoParaJugar(f.datos) });
+  return out;
 }
 async function sonAmigos(usuario, otro) {
   const yo = await cargar(usuario);
@@ -1012,6 +1120,7 @@ const guardarMazo = (...a) => reintentar(() => _guardarMazo(...a));
 const borrarMazo = (...a) => reintentar(() => _borrarMazo(...a));
 const activarMazo = (...a) => reintentar(() => _activarMazo(...a));
 const comprarSobre = (...a) => reintentar(() => _comprarSobre(...a));
+const intercambiar = (...a) => reintentar(() => _intercambiar(...a));
 const cambiarFoto = (...a) => reintentar(() => _cambiarFoto(...a));
 const solicitar = (...a) => reintentar(() => _solicitar(...a));
 const responder = (...a) => reintentar(() => _responder(...a));
@@ -1021,5 +1130,5 @@ module.exports = {
   enviarTorneo, revisarTorneo, guardarPuntos, verRanking, rankingsCreador, guardarRanking, borrarRanking,
   crearCodigos, verCodigos, canjearCodigo, guardarCodigo, listaCodigos, prenderCodigo, puedeCodigos, torneoCampeon, esAdmin,
   verMazos, guardarMazo, borrarMazo, activarMazo, mazoInicial, revisarMazo, elegirMazo, coleccionRegalo,
-  comprarSobre, cambiarFoto, perfilPublico,
+  comprarSobre, cambiarFoto, perfilPublico, datosCambio, intercambiar,
   solicitar, responder, quitarAmigo, listaAmigos, sonAmigos, SOBRE, iniciar, crear, entrar, conToken, salir, verPerfil, verColeccion, premiar, coleccionInicial, PREMIO, _usarMemoria: () => { memoria = new Map(); memRank = new Map(rankingsBase().map((f) => [f.id, f])); memTorneos = new Map(); memAjustes = new Map(); memCodigos = new Map(codigosBase().map((f) => [f.codigo, f])); listo = Promise.resolve(); } };

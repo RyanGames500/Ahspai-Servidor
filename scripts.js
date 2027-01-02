@@ -42,6 +42,27 @@ const mazosSesion = new Map(); // idJugador -> mazo activo listo para jugar (o n
 // ¿Está en línea / jugando este usuario?
 function pidsDe(usuario) { const out = []; for (const [pid, u] of sesiones) if (u === usuario) out.push(pid); return out; }
 function enPartida(pid) { for (const pt of partidas.values()) if (pt.g.fase !== "terminada" && pt.asientos.has(pid)) return true; return false; }
+const soloApp = new Set();
+const pidsJuego = (usuario) => pidsDe(usuario).filter((pid) => !soloApp.has(pid));
+let apiCambios = null;
+const CAMBIOS = require("./ahspai/cambios.js")({
+  CUENTAS, CARTAS,
+  enLinea: (u) => pidsJuego(u).length > 0,
+  ocupado: (u) => pidsJuego(u).some(enPartida),
+  enviar: (u, evento, datos) => { if (apiCambios) for (const pid of pidsJuego(u)) apiCambios.sendTo(pid, evento, datos); },
+  alCambiarMazo: (u, mazo) => { for (const pid of pidsJuego(u)) conMazo(pid, { mazo }); },
+});
+function sesionFuera(pid) {
+  const u = sesiones.get(pid);
+  sesiones.delete(pid);
+  soloApp.delete(pid);
+  if (u && !pidsJuego(u).length) CAMBIOS.salio(u);
+}
+function sesionDentro(pid, usuario, app) {
+  if (sesiones.get(pid) !== usuario) sesionFuera(pid);
+  sesiones.set(pid, usuario);
+  if (["contador", "codigos"].includes(app)) soloApp.add(pid); else soloApp.delete(pid);
+}
 const intentos = new Map();  // idJugador -> { n, desde } (para frenar a quien prueba contraseñas)
 CUENTAS.iniciar().catch(() => {}); // conecta a la base al arrancar (si falla, reintenta luego)
 
@@ -130,6 +151,7 @@ function ahspaiEmpezar(api, sala, modo, puntos) {
     CARTAS
   );
   const asientos = new Map(jugadores.map((p, i) => [p.id, i]));
+  for (const p of jugadores) if (sesiones.has(p.id)) CAMBIOS.cerrarCambio(sesiones.get(p.id), "partida");
   const quien = jugadores.map((p) => quienes.get(p.id) || { nombre: "", etiqueta: "" });
   partidas.set(sala, { g, asientos, modo, quien });
   api.log(`[Ahspai] Partida ${modo} en "${sala}": ${jugadores.map((p) => p.id).join(", ")}`);
@@ -201,7 +223,7 @@ function ahspaiVolver(api, pid, usuario) {
 const PAGINA_CREADOR = require("path").join(__dirname, "ahspai", "creador.html");
 
 module.exports = {
-  onConnect(api, p) {},
+  onConnect(api, p) { apiCambios = api; },
 
   onHttp(req, res) {
     const ruta = String(req.url || "").split("?")[0].replace(/\/+$/, "");
@@ -237,7 +259,7 @@ module.exports = {
   },
 
   onDisconnect(api, p) {
-    sesiones.delete(p.id);
+    sesionFuera(p.id);
     quienes.delete(p.id);
     conPantallas.delete(p.id);
     mazosSesion.delete(p.id);
@@ -296,7 +318,7 @@ module.exports = {
         const r = name === "cuenta_crear"
           ? await CUENTAS.crear(data?.usuario, data?.clave)
           : await CUENTAS.entrar(data?.usuario, data?.clave);
-        sesiones.set(p.id, r.perfil.usuario);
+        sesionDentro(p.id, r.perfil.usuario, data?.app);
         quienes.set(p.id, { nombre: r.perfil.nombre, etiqueta: r.perfil.etiqueta });
         conMazo(p.id, r);
         ahspaiEnviarCatalogo(api, p.id);
@@ -307,7 +329,7 @@ module.exports = {
       if (name === "cuenta_token") {
         if (demasiadosIntentos(p.id)) throw new Error("espera_un_minuto");
         const r = await CUENTAS.conToken(data?.token);
-        sesiones.set(p.id, r.perfil.usuario);
+        sesionDentro(p.id, r.perfil.usuario, data?.app);
         quienes.set(p.id, { nombre: r.perfil.nombre, etiqueta: r.perfil.etiqueta });
         conMazo(p.id, r);
         ahspaiEnviarCatalogo(api, p.id);
@@ -362,6 +384,17 @@ module.exports = {
       }
       if (name === "cuenta_responder") return await CUENTAS.responder(usuario, data?.usuario, !!data?.aceptar);
       if (name === "cuenta_quitar_amigo") return await CUENTAS.quitarAmigo(usuario, data?.usuario);
+      if (name.startsWith("cuenta_cambio_")) {
+        apiCambios = api;
+        if (name === "cuenta_cambio_inicio") return await CAMBIOS.inicio(usuario);
+        if (name === "cuenta_cambio_pedir") return await CAMBIOS.pedir(usuario, data);
+        if (name === "cuenta_cambio_quitar") return CAMBIOS.quitarSolicitud(usuario, data?.id);
+        if (name === "cuenta_cambio_abrir") return await CAMBIOS.abrir(usuario, data?.id);
+        if (name === "cuenta_cambio_poner") return await CAMBIOS.poner(usuario, data?.cartas);
+        if (name === "cuenta_cambio_chat") return CAMBIOS.escribir(usuario, data?.texto);
+        if (name === "cuenta_cambio_trato") return await CAMBIOS.trato(usuario, !!data?.acepto, data?.ver);
+        if (name === "cuenta_cambio_rechazar") return CAMBIOS.rechazar(usuario);
+      }
       if (name === "cuenta_invitar") {
         const otro = String(data?.usuario || "").toLowerCase();
         if (!(await CUENTAS.sonAmigos(usuario, otro))) throw new Error("no_son_amigos");
@@ -374,7 +407,7 @@ module.exports = {
         for (const pid of ps) api.sendTo(pid, "ahspai_invitacion", { de: yo.nombre, codigo, puntos: Number(data?.puntos) || 30 });
         return { codigo };
       }
-      if (name === "cuenta_salir") { sesiones.delete(p.id); await CUENTAS.salir(usuario, data?.token); return ""; }
+      if (name === "cuenta_salir") { sesionFuera(p.id); await CUENTAS.salir(usuario, data?.token); return ""; }
       throw new Error("pregunta_desconocida");
     }
     if (name === "hora_servidor") return { hora: new Date().toISOString() };
