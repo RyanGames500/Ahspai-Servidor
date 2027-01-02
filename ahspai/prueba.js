@@ -1099,7 +1099,7 @@ prueba("desde la zona defensiva: no agrupa, no ataca directo y solo pega a la zo
   igual(M.jugar(g, 0, { tipo: "atacar", uid: d.uid, jugador: 1 }).error, "desde_la_zona_defensiva_no_se_ataca_directo", "Demoledor directo");
   ok(M.jugar(g, 0, { tipo: "atacar", uid: a.uid, objetivo: r1.uid }), "a la de batalla sí");
   g.jugadores[1].batalla.fill(null); g.jugadores[1].defensa.fill(null);
-  igual(M.jugar(g, 0, { tipo: "atacar", uid: d.uid, jugador: 1 }).error, "desde_la_zona_defensiva_no_se_ataca_directo", "directo no"); ok(M.jugar(g, 0, { tipo: "atacar", uid: e.uid, jugador: 1 }), "una estructura sí");
+  igual(M.jugar(g, 0, { tipo: "atacar", uid: d.uid, jugador: 1 }).error, "desde_la_zona_defensiva_no_se_ataca_directo", "directo no"); igual(M.jugar(g, 0, { tipo: "atacar", uid: e.uid, jugador: 1 }).error, "las_estructuras_solo_atacan_unidades", "una estructura tampoco");
 });
 prueba("una unidad inmóvil solo va a la zona de batalla", () => {
   const g = real(); vaciar(g); ricos(g); const s = darMano(g, 0, "GL-07"); g.jugadores[0].mausoleo.push({ uid: g.sigUid++, carta: Object.keys(g.cartas).find((k) => g.cartas[k].alineamiento === "espiritista" && g.cartas[k].tipo === "unidad"), dueno: 0 });
@@ -1131,6 +1131,24 @@ prueba("límite de turnos: gana el que tiene más puntos, o empate", () => {
   for (const [pv, gana] of [[5, 1], [0, null]]) {
     const g = real(); g.limiteTurnos = 1; g.equipos[1].pv = pv; ok(M.jugar(g, 0, { tipo: "terminar_turno" }), "t1"); igual(g.fase, "jugando", "falta el segundo");
     ok(M.jugar(g, 1, { tipo: "robar" }), "roba"); ok(M.jugar(g, 1, { tipo: "terminar_turno" }), "t2"); igual(g.fase, "terminada", "fin"); igual(g.ganador, gana, "ganador");
+  }
+});
+prueba("las estructuras activas solo atacan unidades y las inactivas no atacan", () => {
+  const g = real(); vaciar(g);
+  const activas = Object.keys(g.cartas).filter((k) => g.cartas[k].tipo === "estructura" && /^activ/i.test(g.cartas[k].brio)), inactivas = Object.keys(g.cartas).filter((k) => g.cartas[k].tipo === "estructura" && /^inactiv/i.test(g.cartas[k].brio));
+  igual(activas.length > 0 && inactivas.length > 0, true, "hay de las dos");
+  for (const k of activas) {
+    const h = real(); vaciar(h); const e = poner(h, 0, k, "defensa", 0, "atk"), muro = poner(h, 1, inactivas[0], "defensa", 0, "def"); irYa(h);
+    igual(M.jugar(h, 0, { tipo: "atacar", uid: e.uid, objetivo: muro.uid }).error, "las_estructuras_solo_atacan_unidades", k + " a estructura");
+    h.jugadores[1].defensa.fill(null);
+    igual(M.jugar(h, 0, { tipo: "atacar", uid: e.uid, jugador: 1 }).error, "las_estructuras_solo_atacan_unidades", k + " directo");
+    const u = poner(h, 1, "ENC-01", "batalla", 0, "atk"), atras = poner(h, 1, "ENC-01", "defensa", 0, "def");
+    igual(M.jugar(h, 0, { tipo: "atacar", uid: e.uid, objetivo: atras.uid }).error, "las_estructuras_solo_atacan_a_la_zona_de_batalla", k + " a la defensiva");
+    ok(M.jugar(h, 0, { tipo: "atacar", uid: e.uid, objetivo: u.uid }), k + " a unidad");
+  }
+  for (const k of inactivas) {
+    const h = real(); vaciar(h); const e = poner(h, 0, k, "defensa", 0, "atk"), u = poner(h, 1, "ENC-01", "batalla", 0, "atk"); irYa(h);
+    igual(M.jugar(h, 0, { tipo: "atacar", uid: e.uid, objetivo: u.uid }).error, "una_estructura_inactiva_no_puede_atacar", k);
   }
 });
 console.log(`\n${pasaron} pasaron, ${fallaron} fallaron\n`);

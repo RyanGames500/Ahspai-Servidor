@@ -286,6 +286,12 @@ function unidadesEnBatalla(g, j) {
 function puedeAtacarDirecto(g, rival, demoledor) {
   return demoledor ? enCampo(g, rival, "estructura").length === 0 : campoVacio(rival);
 }
+function esEstructura(g, inst) {
+  return carta(g, inst).tipo === "estructura";
+}
+function estructuraInactiva(g, inst) {
+  return esEstructura(g, inst) && !/^activ/i.test(carta(g, inst).brio || "activa");
+}
 function rivales(g, j) {
   return g.jugadores.filter((o) => o.equipo !== j.equipo && !o.eliminado);
 }
@@ -533,6 +539,7 @@ function resolverAtaque(g, ev) {
 // (cae si alcanza su defensa) o, si no tiene estructuras, es un ataque directo. Inamovible lo anula.
 function penetrar(g, grupo, defensor, rival, yo, sobra, ev) {
   if (sobra <= 0 || g.fase === "terminada") return;
+  if (grupo.some((c) => esEstructura(g, c))) return;
   if (!grupo.some((c) => tieneAccion(g, c, "inbloqueable") || tieneAccion(g, c, "imbloqueable") || c.inbloqueable)) return;
   if (tieneAccion(g, defensor, "inamovible")) { ev.push({ tipo: "penetracion_anulada", uid: defensor.uid }); return; }
   const est = rival.defensa.filter((c) => c && carta(g, c).tipo === "estructura").sort((x, y) => defensaDe(g, x) - defensaDe(g, y))[0];
@@ -1366,6 +1373,7 @@ function jugarInterno(g, asiento, accion) {
       if (j.sinBatallaHasta !== undefined && g.turno <= j.sinBatallaHasta) return mal("tu_fase_de_batalla_fue_anulada");
       if (atacante.soloDefensa) return mal("esta_carta_solo_puede_defender");
       if (atacante.ataco) return mal("ya_ataco");
+      if (estructuraInactiva(g, atacante)) return mal("una_estructura_inactiva_no_puede_atacar");
       const desdeAtras = lugarA.zona === "defensa" && carta(g, atacante).tipo === "unidad";
       if (desdeAtras && Array.isArray(accion.agrupar) && accion.agrupar.length) return mal("desde_la_zona_defensiva_no_se_agrupa");
       if (desdeAtras && accion.jugador !== undefined) return mal("desde_la_zona_defensiva_no_se_ataca_directo");
@@ -1379,13 +1387,16 @@ function jugarInterno(g, asiento, accion) {
         if (!tieneAccion(g, x, "agrupar") || !tieneAccion(g, atacante, "agrupar")) return mal("solo_cartas_con_agrupar");
         if (x.sinAgrupar === g.turno || atacante.sinAgrupar === g.turno) return mal("no_puede_agruparse_en_este_ataque");
         if (![atacante.uid, ...grupo].every((y) => seAgrupan(g, buscarEnCampo(g, y).inst, x))) return mal("esas_cartas_no_se_agrupan_entre_si");
+        if (estructuraInactiva(g, x)) return mal("una_estructura_inactiva_no_puede_atacar");
         if (x.pos !== "atk" || x.ataco || x.soloDefensa || (x.noAtacaHasta !== undefined && g.turno <= x.noAtacaHasta)) return mal("esa_carta_no_puede_atacar");
         grupo.push(x.uid);
       }
       if (grupo.length && g.jugadores.some((x) => cartasEnTablero(x).some((c) => (EF.cartas[c.carta] || {}).anulaAgrupar))) return mal("agrupar_esta_anulado");
       const demoledor = tieneAccion(g, atacante, "demoledor") && grupo.every((u) => tieneAccion(g, buscarEnCampo(g, u).inst, "demoledor"));
+      const conEstructura = [atacante.uid, ...grupo].some((u) => esEstructura(g, buscarEnCampo(g, u).inst));
       let rival, ataque;
       if (accion.jugador !== undefined) {
+        if (conEstructura) return mal("las_estructuras_solo_atacan_unidades");
         rival = g.jugadores[Number(accion.jugador)];
         if (!rival || rival.equipo === j.equipo || rival.eliminado) return mal("rival_invalido");
         if (!puedeAtacarDirecto(g, rival, demoledor)) {
@@ -1398,6 +1409,8 @@ function jugarInterno(g, asiento, accion) {
         if (!lugarD) return mal("objetivo_no_esta");
         rival = lugarD.jug;
         if (rival.equipo === j.equipo) return mal("no_puedes_atacar_a_tu_equipo");
+        if (conEstructura && esEstructura(g, lugarD.inst)) return mal("las_estructuras_solo_atacan_unidades");
+        if (conEstructura && lugarD.zona !== "batalla") return mal("las_estructuras_solo_atacan_a_la_zona_de_batalla");
         if (desdeAtras && lugarD.zona !== "batalla") return mal("desde_la_zona_defensiva_solo_se_ataca_a_la_zona_de_batalla");
         // Las estructuras solo se atacan cuando el rival ya no tiene unidades (salvo Demoledor)
         // Las estructuras solo se atacan cuando el rival ya no tiene unidades en su zona de batalla (salvo Demoledor)
